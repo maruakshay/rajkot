@@ -1,0 +1,606 @@
+import * as THREE from 'three'
+
+export const ROAD_STYLE = {
+  motorway: { w: 18, major: true },
+  trunk: { w: 16, major: true },
+  primary: { w: 14, major: true },
+  secondary: { w: 11, major: true },
+  tertiary: { w: 8.5, major: true },
+  motorway_link: { w: 8, major: true },
+  trunk_link: { w: 8, major: true },
+  primary_link: { w: 8, major: true },
+  secondary_link: { w: 7, major: true },
+  tertiary_link: { w: 7, major: true },
+  unclassified: { w: 6 },
+  residential: { w: 5 },
+  living_street: { w: 4 },
+  service: { w: 3.5 },
+}
+
+export const Y = { park: 0.25, water: 0.3, river: 0.32, minor: 0.5, footpath: 0.62, major: 0.75, marking: 0.8, median: 0.75 }
+
+// deterministic hash -> [0,1)
+export function hash01(n) {
+  let x = (n | 0) ^ 0x9e3779b9
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b)
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35)
+  x ^= x >>> 16
+  return (x >>> 0) / 4294967296
+}
+export function hashStr(s) {
+  let h = 2166136261
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619)
+  return h
+}
+function rng(seed) {
+  let s = seed >>> 0
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
+}
+
+// Emits a triangle with winding chosen so its face normal matches `want`.
+// Growable typed-array buffers (100k+ buildings would blow up plain JS arrays)
+class Buf {
+  constructor(cap = 1 << 15) {
+    this.pos = new Float32Array(cap)
+    this.nrm = new Float32Array(cap)
+    this.col = new Float32Array(cap)
+    this.n = 0
+    this.hasCol = false
+  }
+  grow(k) {
+    if (this.n + k <= this.pos.length) return
+    let cap = this.pos.length * 2
+    while (cap < this.n + k) cap *= 2
+    for (const key of ['pos', 'nrm', 'col']) {
+      const a = new Float32Array(cap)
+      a.set(this[key])
+      this[key] = a
+    }
+  }
+}
+const buf = () => new Buf()
+
+function tri(B, a, b, c, want, color) {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
+  const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
+  if (nx * want[0] + ny * want[1] + nz * want[2] < 0) [b, c] = [c, b]
+  B.grow(9)
+  const P = B.pos, N = B.nrm, C = B.col, o = B.n
+  P[o] = a[0]; P[o + 1] = a[1]; P[o + 2] = a[2]
+  P[o + 3] = b[0]; P[o + 4] = b[1]; P[o + 5] = b[2]
+  P[o + 6] = c[0]; P[o + 7] = c[1]; P[o + 8] = c[2]
+  for (let i = 0; i < 9; i += 3) {
+    N[o + i] = want[0]; N[o + i + 1] = want[1]; N[o + i + 2] = want[2]
+    if (color) (C[o + i] = color.r), (C[o + i + 1] = color.g), (C[o + i + 2] = color.b)
+  }
+  if (color) B.hasCol = true
+  B.n += 9
+}
+// Plain typed arrays so the result can be transferred out of a Web Worker
+function makeGeo(B) {
+  return { pos: B.pos.slice(0, B.n), nrm: B.nrm.slice(0, B.n), col: B.hasCol ? B.col.slice(0, B.n) : null }
+}
+export function toGeometry(o) {
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.BufferAttribute(o.pos, 3))
+  g.setAttribute('normal', new THREE.BufferAttribute(o.nrm, 3))
+  if (o.col) g.setAttribute('color', new THREE.BufferAttribute(o.col, 3))
+  g.computeBoundingSphere()
+  return g
+}
+const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'minorGeo', 'waterGeo', 'parkGeo']
+export function transferList(city) {
+  const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer]
+  for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
+  return list
+}
+export function hydrate(city) {
+  for (const k of GEO_KEYS) city[k] = toGeometry(city[k])
+  city.buildingTiles = city.buildingTiles.map(toGeometry)
+  return city
+}
+
+function cleanRing(pts) {
+  const r = pts.slice()
+  if (r.length > 2 && r[0][0] === r[r.length - 1][0] && r[0][1] === r[r.length - 1][1]) r.pop()
+  return r
+}
+const UP = [0, 1, 0]
+
+function addFlat(B, ring, y) {
+  const r = cleanRing(ring)
+  if (r.length < 3) return
+  const tris = THREE.ShapeUtils.triangulateShape(r.map((p) => new THREE.Vector2(p[0], p[1])), [])
+  for (const [i, j, k] of tris) tri(B, [r[i][0], y, r[i][1]], [r[j][0], y, r[j][1]], [r[k][0], y, r[k][1]], UP)
+}
+
+// Perpendicular (left) normals per vertex of a polyline
+function normals(pts) {
+  const n = pts.length, out = []
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)]
+    let dx = b[0] - a[0], dz = b[1] - a[1]
+    const len = Math.hypot(dx, dz) || 1
+    out.push([dz / len, -dx / len])
+  }
+  return out
+}
+function offsetLine(pts, off) {
+  const N = normals(pts)
+  return pts.map((p, i) => [p[0] + N[i][0] * off, p[1] + N[i][1] * off])
+}
+
+// Ribbon along a polyline; returns vertices written
+function addRibbon(B, pts, w, y, color) {
+  const n = pts.length
+  if (n < 2) return 0
+  const N = normals(pts), h = w / 2
+  const start = B.n
+  for (let i = 0; i < n - 1; i++) {
+    const L0 = [pts[i][0] + N[i][0] * h, y, pts[i][1] + N[i][1] * h]
+    const R0 = [pts[i][0] - N[i][0] * h, y, pts[i][1] - N[i][1] * h]
+    const L1 = [pts[i + 1][0] + N[i + 1][0] * h, y, pts[i + 1][1] + N[i + 1][1] * h]
+    const R1 = [pts[i + 1][0] - N[i + 1][0] * h, y, pts[i + 1][1] - N[i + 1][1] * h]
+    tri(B, L0, R0, R1, UP, color)
+    tri(B, L0, R1, L1, UP, color)
+  }
+  return (B.n - start) / 3
+}
+
+// Raised box strip along a polyline (road median / divider)
+function addCurb(B, pts, w, y0, h, color) {
+  addRibbon(B, pts, w, y0 + h, color)
+  const L = offsetLine(pts, w / 2), R = offsetLine(pts, -w / 2)
+  for (const side of [L, R]) {
+    for (let i = 0; i < side.length - 1; i++) {
+      const a = side[i], b = side[i + 1]
+      const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1
+      const out = side === L ? [dz / len, 0, -dx / len] : [-dz / len, 0, dx / len]
+      tri(B, [a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y0 + h, b[1]], out, color)
+      tri(B, [a[0], y0, a[1]], [b[0], y0 + h, b[1]], [a[0], y0 + h, a[1]], out, color)
+    }
+  }
+}
+
+// Dashed line at lateral offset
+function addDashes(B, pts, cum, off, dash, gap, width, y, color) {
+  const total = cum[cum.length - 1]
+  const N = normals(pts)
+  let seg = 0
+  const at = (s) => {
+    while (seg < cum.length - 2 && cum[seg + 1] < s) seg++
+    const a = pts[seg], b = pts[seg + 1], f = (s - cum[seg]) / (cum[seg + 1] - cum[seg] || 1)
+    const nx = N[seg][0], nz = N[seg][1]
+    return [a[0] + (b[0] - a[0]) * f + nx * off, a[1] + (b[1] - a[1]) * f + nz * off]
+  }
+  seg = 0
+  for (let s = 6; s + dash < total - 6; s += dash + gap) {
+    const p = at(s), q = at(s + dash)
+    addRibbon(B, [p, q], width, y, color)
+  }
+}
+
+const BUILDING_TONES = ['#e9e0cf', '#e3d6bd', '#f1ece2', '#d8ccb6', '#e6ddcd', '#d2c2a6', '#eee0c8', '#c9c0b2', '#d9c7a8', '#efe9df', '#c7b9a0', '#e2d2b8']
+  .map((c) => new THREE.Color(c))
+const PAINTED = ['#e8b9a0', '#cfe0d8', '#f0d9a0', '#c8d6e5', '#e9c7c7'].map((c) => new THREE.Color(c))
+
+function ringArea(r) {
+  let a = 0
+  for (let i = 0; i < r.length; i++) {
+    const p = r[i], q = r[(i + 1) % r.length]
+    a += p[0] * q[1] - q[0] * p[1]
+  }
+  return a / 2
+}
+
+const ROOF_GREY = new THREE.Color('#b9b4aa')
+function isConvex(r) {
+  let sign = 0
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length], c = r[(i + 2) % r.length]
+    const cr = (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])
+    if (cr !== 0) {
+      if (sign && Math.sign(cr) !== sign) return false
+      sign = Math.sign(cr)
+    }
+  }
+  return true
+}
+const fan = (n) => Array.from({ length: n - 2 }, (_, i) => [0, i + 1, i + 2])
+
+function addBuilding(B, ring, h, color) {
+  const r = cleanRing(ring)
+  if (r.length < 3) return
+  const ccw = ringArea(r) > 0
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length]
+    const dx = b[0] - a[0], dz = b[1] - a[1]
+    const len = Math.hypot(dx, dz)
+    if (len < 0.01) continue
+    const out = ccw ? [dz / len, 0, -dx / len] : [-dz / len, 0, dx / len]
+    tri(B, [a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], h, b[1]], out, color)
+    tri(B, [a[0], 0, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], out, color)
+  }
+  // flat terrace roof (concrete), slightly greyer
+  const roof = color.clone().lerp(ROOF_GREY, 0.55)
+  const tris = r.length <= 5 && isConvex(r) ? fan(r.length) : THREE.ShapeUtils.triangulateShape(r.map((p) => new THREE.Vector2(p[0], p[1])), [])
+  for (const [i, j, k] of tris) tri(B, [r[i][0], h, r[i][1]], [r[j][0], h, r[j][1]], [r[k][0], h, r[k][1]], UP, roof)
+}
+
+function buildingHeight(b, i, area) {
+  if (b.h) return b.h
+  const r = hash01(i * 7 + 3)
+  const lv = (n) => n * 3.2 + 0.6
+  if (!b.kind) {
+    // footprint-only buildings (Microsoft / Google): Rajkot pattern of 1-3 storey homes,
+    // mid-rise blocks on bigger plots, and tall apartment towers on the largest ones
+    if (area > 900) return lv(6 + Math.floor(r * 9))
+    if (area > 350) return lv(3 + Math.floor(r * 5))
+    if (area > 120) return lv(2 + Math.floor(r * 2))
+    return lv(1 + Math.floor(r * 2))
+  }
+  if (b.kind === 'apartments' || b.kind === 'commercial' || b.kind === 'hospital' || b.kind === 'office') return lv(4 + Math.floor(r * 9))
+  if (b.kind === 'house' || b.kind === 'hut' || b.kind === 'shed' || b.kind === 'garage' || b.kind === 'roof') return lv(1 + Math.floor(r * 2))
+  if (r > 0.94) return lv(8 + Math.floor(hash01(i * 13) * 10)) // occasional towers
+  return lv(1 + Math.floor(r * 4))
+}
+
+function pointInRing(x, z, r) {
+  let inside = false
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, zi] = r[i], [xj, zj] = r[j]
+    if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) inside = !inside
+  }
+  return inside
+}
+
+// Spatial grid of building footprints to keep trees off rooftops
+// Uniform grid of road centre-line segments with their half widths, for "is this point on a carriageway?"
+function makeRoadGrid(cell = 40) {
+  const map = new Map()
+  const segs = []
+  return {
+    add(pts, half) {
+      for (let i = 1; i < pts.length; i++) {
+        const [ax, az] = pts[i - 1], [bx, bz] = pts[i]
+        const id = segs.length
+        segs.push([ax, az, bx, bz, half])
+        const x0 = Math.floor((Math.min(ax, bx) - half) / cell), x1 = Math.floor((Math.max(ax, bx) + half) / cell)
+        const z0 = Math.floor((Math.min(az, bz) - half) / cell), z1 = Math.floor((Math.max(az, bz) + half) / cell)
+        for (let cx = x0; cx <= x1; cx++)
+          for (let cz = z0; cz <= z1; cz++) {
+            const k = cx * 100003 + cz
+            let l = map.get(k)
+            if (!l) map.set(k, (l = []))
+            l.push(id)
+          }
+      }
+    },
+    onRoad(x, z, margin) {
+      const l = map.get(Math.floor(x / cell) * 100003 + Math.floor(z / cell))
+      if (!l) return false
+      for (const id of l) {
+        const [ax, az, bx, bz, half] = segs[id]
+        const dx = bx - ax, dz = bz - az
+        const t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1)))
+        const ex = ax + dx * t - x, ez = az + dz * t - z
+        const r = half + margin
+        if (ex * ex + ez * ez < r * r) return true
+      }
+      return false
+    },
+  }
+}
+
+function resample(pts, step) {
+  const out = [pts[0]]
+  let carry = 0
+  for (let i = 1; i < pts.length; i++) {
+    const [ax, az] = pts[i - 1], [bx, bz] = pts[i]
+    const l = Math.hypot(bx - ax, bz - az)
+    let d = step - carry
+    while (d <= l) {
+      out.push([ax + ((bx - ax) * d) / l, az + ((bz - az) * d) / l])
+      d += step
+    }
+    carry = l - (d - step)
+  }
+  return out
+}
+
+function makeBlocker(buildings, cell = 40) {
+  const grid = new Map()
+  buildings.forEach((b, i) => {
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (const [x, z] of b.pts) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z))
+    for (let gx = Math.floor(x0 / cell); gx <= Math.floor(x1 / cell); gx++)
+      for (let gz = Math.floor(z0 / cell); gz <= Math.floor(z1 / cell); gz++) {
+        const k = gx * 100003 + gz
+        if (!grid.has(k)) grid.set(k, [])
+        grid.get(k).push(i)
+      }
+  })
+  const blocked = (x, z, pad = 2) => {
+    const list = grid.get(Math.floor(x / cell) * 100003 + Math.floor(z / cell))
+    if (!list) return false
+    for (const i of list) {
+      const r = buildings[i].pts
+      if (pointInRing(x, z, r) || pointInRing(x + pad, z, r) || pointInRing(x - pad, z, r) || pointInRing(x, z + pad, r) || pointInRing(x, z - pad, r)) return true
+    }
+    return false
+  }
+  // index of the building containing (x, z), or -1
+  blocked.find = (x, z) => {
+    const list = grid.get(Math.floor(x / cell) * 100003 + Math.floor(z / cell))
+    if (list) for (const i of list) if (pointInRing(x, z, buildings[i].pts)) return i
+    return -1
+  }
+  return blocked
+}
+
+export function buildCity(data) {
+  const rand = rng(1234)
+  const asphalt = new THREE.Color('#45474c')
+
+  // ---------- roads
+  const minor = buf(), major = buf(), foot = buf(), marks = buf(), median = buf(), overlay = buf()
+  const majorRoads = []
+  const white = new THREE.Color('#e9e7e1'), yellow = new THREE.Color('#e0b53a')
+  const paver = new THREE.Color('#a8a196'), divider = new THREE.Color('#c9c4ba')
+  const trees = []
+  const walkways = []
+  const footCandidates = []
+  const roadGrid = makeRoadGrid()
+  const blocked = makeBlocker(data.buildings)
+
+  for (const r of data.roads) {
+    const st = ROAD_STYLE[r.type] || { w: 4 }
+    const w = st.w + (r.lanes > 2 ? (r.lanes - 2) * 1.5 : 0)
+    const cum = [0]
+    for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]))
+    const len = cum[cum.length - 1]
+    if (len < 1) continue
+    roadGrid.add(r.pts, w / 2)
+
+    if (st.major) {
+      const link = r.type.endsWith('_link')
+      const twoWay = !r.oneway
+      const hasMedian = twoWay && !link && w >= 11
+      const lanesPerDir = r.oneway ? Math.max(1, Math.round(w / 3.5)) : Math.max(1, Math.floor((w / 2 - (hasMedian ? 0.6 : 0)) / 3.4))
+      addRibbon(foot, r.pts, w + 6, Y.footpath, paver)
+      addRibbon(major, r.pts, w, Y.major, asphalt)
+      const vStart = overlay.n / 3
+      const vCount = addRibbon(overlay, r.pts, w * 0.92, Y.major, new THREE.Color('#888'))
+      // markings
+      addRibbon(marks, offsetLine(r.pts, w / 2 - 0.5), 0.2, Y.marking, white)
+      addRibbon(marks, offsetLine(r.pts, -(w / 2 - 0.5)), 0.2, Y.marking, white)
+      if (hasMedian) addCurb(median, r.pts, 1.2, Y.median, 0.35, divider)
+      else if (twoWay) addDashes(marks, r.pts, cum, 0, 3, 5, 0.18, Y.marking, yellow)
+      const half = r.oneway ? w : w / 2 - (hasMedian ? 0.6 : 0)
+      const lw = half / lanesPerDir
+      for (let k = 1; k < lanesPerDir; k++) {
+        const o = (hasMedian ? 0.6 : 0) + k * lw
+        if (r.oneway) addDashes(marks, r.pts, cum, -w / 2 + k * lw, 3, 6, 0.15, Y.marking, white)
+        else {
+          addDashes(marks, r.pts, cum, o, 3, 6, 0.15, Y.marking, white)
+          addDashes(marks, r.pts, cum, -o, 3, 6, 0.15, Y.marking, white)
+        }
+      }
+      if (!link && len > 40) footCandidates.push({ pts: r.pts, off: w / 2 + 1.5, sides: r.oneway ? [1] : [1, -1] })
+      majorRoads.push({ id: r.id, name: r.name, type: r.type, oneway: r.oneway, w, pts: r.pts, cum, len, vStart, vCount, lanesPerDir, hasMedian })
+      // avenue trees (neem / gulmohar) along the footpath
+      // a one-way half of a divided road only has a footpath on its left (outer) side
+      if (!link) plantAlong(r.pts, cum, w / 2 + 3, 20, 0.75, r.oneway ? [1] : [1, -1])
+    } else {
+      addRibbon(minor, r.pts, w, Y.minor, r.type === 'service' ? new THREE.Color('#55565a') : new THREE.Color('#4b4d52'))
+      if (r.type === 'residential' || r.type === 'unclassified') plantAlong(r.pts, cum, w / 2 + 2, 28, 0.3)
+    }
+  }
+
+  // People only walk where the footpath is really footpath: sample each side every 2.5 m and keep
+  // stretches that no carriageway (this road, a crossing street, a parallel road) or building covers.
+  for (const f of footCandidates) {
+    for (const side of f.sides) {
+      const line = resample(offsetLine(f.pts, f.off * side), 2.5)
+      let run = []
+      const flush = () => {
+        if (run.length >= 8) {
+          const cum = [0]
+          for (let i = 1; i < run.length; i++) cum.push(cum[i - 1] + Math.hypot(run[i][0] - run[i - 1][0], run[i][1] - run[i - 1][1]))
+          walkways.push({ pts: run, cum, len: cum[cum.length - 1], off: 0, kind: 'footpath' })
+        }
+        run = []
+      }
+      for (const p of line) {
+        if (roadGrid.onRoad(p[0], p[1], 0.7) || blocked(p[0], p[1])) flush()
+        else run.push(p)
+      }
+      flush()
+    }
+  }
+
+  function plantAlong(pts, cum, off, step, prob, sides = [1, -1]) {
+    const total = cum[cum.length - 1]
+    if (total < 30) return
+    let seg = 0
+    for (let s = 12; s < total - 12; s += step) {
+      while (seg < cum.length - 2 && cum[seg + 1] < s) seg++
+      const a = pts[seg], b = pts[seg + 1]
+      const f = (s - cum[seg]) / (cum[seg + 1] - cum[seg] || 1)
+      let dx = b[0] - a[0], dz = b[1] - a[1]
+      const l = Math.hypot(dx, dz) || 1
+      dx /= l; dz /= l
+      for (const side of sides) {
+        if (rand() > prob) continue
+        const x = a[0] + (b[0] - a[0]) * f + dz * off * side
+        const z = a[1] + (b[1] - a[1]) * f - dx * off * side
+        if (!blocked(x, z)) trees.push(x, z, 0.8 + rand() * 0.6, rand())
+      }
+    }
+  }
+
+  // park trees + walking loops just inside each park edge
+  for (const ring of data.parks) {
+    const r = cleanRing(ring)
+    if (r.length < 3) continue
+    {
+      const ccw = ringArea(r) > 0
+      const loop = offsetLine([...r, r[0]], ccw ? 4 : -4)
+      const cum = [0]
+      for (let i = 1; i < loop.length; i++) cum.push(cum[i - 1] + Math.hypot(loop[i][0] - loop[i - 1][0], loop[i][1] - loop[i - 1][1]))
+      if (cum[cum.length - 1] > 200) walkways.push({ pts: loop, cum, len: cum[cum.length - 1], off: 0, kind: 'park', loop: true })
+    }
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
+    for (const [x, z] of r) (x0 = Math.min(x0, x)), (x1 = Math.max(x1, x)), (z0 = Math.min(z0, z)), (z1 = Math.max(z1, z))
+    const area = Math.abs(ringArea(r))
+    const n = Math.min(600, Math.floor(area / 260))
+    for (let k = 0; k < n * 2 && k < 1500; k++) {
+      const x = x0 + rand() * (x1 - x0), z = z0 + rand() * (z1 - z0)
+      if (pointInRing(x, z, r) && !blocked(x, z)) trees.push(x, z, 0.9 + rand() * 0.8, rand())
+    }
+  }
+  const MAX_TREES = 30000
+  const treeArr = new Float32Array(trees.slice(0, MAX_TREES * 4))
+
+  const triToRoad = new Int32Array(overlay.n / 9)
+  majorRoads.forEach((r, idx) => {
+    for (let t = r.vStart / 3; t < (r.vStart + r.vCount) / 3; t++) triToRoad[t] = idx
+  })
+
+  // ---------- buildings (in 1.5 km tiles so the GPU can skip off-screen ones) + rooftop water tanks
+  const TILE = 1500
+  const bTiles = new Map()
+  const tileBuf = (x, z) => {
+    const k = Math.floor(x / TILE) + ',' + Math.floor(z / TILE)
+    if (!bTiles.has(k)) bTiles.set(k, buf())
+    return bTiles.get(k)
+  }
+  const tanks = []
+  const bH = new Float32Array(data.buildings.length)
+  const bA = new Float32Array(data.buildings.length)
+  data.buildings.forEach((b, i) => {
+    const area0 = Math.abs(ringArea(cleanRing(b.pts)))
+    if (area0 < 8) return
+    const h = buildingHeight(b, i, area0)
+    bH[i] = h
+    bA[i] = area0
+    const tone = hash01(i * 3 + 1) < 0.12 ? PAINTED[Math.floor(hash01(i * 5) * PAINTED.length)] : BUILDING_TONES[Math.floor(hash01(i) * BUILDING_TONES.length)]
+    addBuilding(tileBuf(b.pts[0][0], b.pts[0][1]), b.pts, h, tone)
+    const r = cleanRing(b.pts)
+    const area = Math.abs(ringArea(r))
+    if (area > 45 && hash01(i * 11) < 0.45) {
+      const c = r.reduce((a, p) => [a[0] + p[0] / r.length, a[1] + p[1] / r.length], [0, 0])
+      if (!pointInRing(c[0], c[1], r)) return
+      const n = area > 300 ? 1 + Math.floor(hash01(i * 17) * 2) : 1
+      for (let k = 0; k < n; k++) {
+        const ox = (hash01(i * 19 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
+        const oz = (hash01(i * 23 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
+        if (pointInRing(c[0] + ox, c[1] + oz, r)) tanks.push(c[0] + ox, h, c[1] + oz)
+      }
+    }
+  })
+
+  // ---------- places of worship: shikhara / dome / spire on the building's roof (or a small shrine)
+  const FAITH = [
+    [/hindu|jain|buddhist|temple|mandir|derasar|swaminarayan|ashram/i, 0],
+    [/muslim|mosque|masjid|dargah/i, 1],
+    [/christian|catholic|church/i, 2],
+    [/sikh|gurdwara/i, 3],
+  ]
+  const faithOf = (txt) => {
+    for (const [re, t] of FAITH) if (re.test(txt)) return t
+    return -1
+  }
+  const worshipSrc = [
+    ...(data.businesses || []).filter((p) => /place of worship|religious organization/.test(p.cat)).map((p) => ({ p: p.p, t: faithOf(p.cat + ' ' + p.name) })),
+    ...data.places.filter((p) => p.kind === 'place_of_worship').map((p) => ({ p: p.p, t: Math.max(0, faithOf(p.name || '')) })),
+  ].filter((w) => w.t >= 0)
+  const worship = []
+  const taken = []
+  for (const w of worshipSrc) {
+    const [x, z] = w.p
+    if (taken.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 25)) continue
+    taken.push([x, z])
+    const bi = blocked.find(x, z)
+    if (bi >= 0 && bH[bi] > 0) {
+      const r = cleanRing(data.buildings[bi].pts)
+      const c = r.reduce((a, p) => [a[0] + p[0] / r.length, a[1] + p[1] / r.length], [0, 0])
+      const size = Math.min(16, Math.max(4, Math.sqrt(bA[bi]) * 0.6))
+      worship.push(c[0], bH[bi], c[1], size, w.t, hash01(bi) * 6.28)
+    } else worship.push(x, 0, z, 6, w.t, hash01(Math.round(x * 7 + z)) * 6.28)
+  }
+
+  // ---------- water, rivers, parks
+  const water = buf()
+  data.water.forEach((ring) => addFlat(water, ring, Y.water))
+  data.rivers.forEach((line) => addRibbon(water, line, 24, Y.river))
+  const park = buf()
+  data.parks.forEach((ring) => addFlat(park, ring, Y.park))
+
+  // ---------- search index: roads (longest piece per name) + OSM places
+  const roadIdx = new Map()
+  for (const r of data.roads) {
+    if (!r.name) continue
+    const L = r.pts.length
+    const prev = roadIdx.get(r.name)
+    if (!prev || prev.n < L) roadIdx.set(r.name, { n: L, p: r.pts[Math.floor(L / 2)] })
+  }
+  const searchIndex = [
+    ...[...roadIdx.entries()].map(([name, v]) => ({ name, kind: 'Road', p: v.p })),
+    ...data.places.filter((p) => p.name).map((p) => ({ name: p.name, kind: p.kind ? p.kind.replace('_', ' ') : 'Place', p: p.p })),
+    ...(data.businesses || []).map((p) => ({ name: p.name, kind: p.cat, addr: p.addr, p: p.p })),
+  ]
+  for (const it of searchIndex) it.hay = (it.name + ' ' + (it.addr || '') + ' ' + (it.kind || '')).toLowerCase()
+
+  const b = data.bbox
+  const R = 6378137
+  const sizeX = ((b.east - b.west) * Math.PI) / 180 * R * Math.cos((data.center.lat * Math.PI) / 180)
+  const sizeZ = ((b.north - b.south) * Math.PI) / 180 * R
+
+  return {
+    center: data.center,
+    bbox: data.bbox,
+    size: [sizeX, sizeZ],
+    majorRoads,
+    triToRoad,
+    majorGeo: makeGeo(major),
+    overlayGeo: makeGeo(overlay),
+    footGeo: makeGeo(foot),
+    markGeo: makeGeo(marks),
+    medianGeo: makeGeo(median),
+    minorGeo: makeGeo(minor),
+    buildingTiles: [...bTiles.values()].map(makeGeo),
+    waterGeo: makeGeo(water),
+    parkGeo: makeGeo(park),
+    trees: treeArr,
+    tanks: new Float32Array(tanks),
+    worship: new Float32Array(worship),
+    walkways,
+    searchIndex,
+    buildingCount: data.buildings.length,
+    release: data.release,
+  }
+}
+
+// local metres <-> lat/lon
+export function toLatLon(center, x, z) {
+  const R = 6378137
+  const k = Math.cos((center.lat * Math.PI) / 180)
+  return { lat: center.lat - (z / R) * (180 / Math.PI), lon: center.lon + (x / (R * k)) * (180 / Math.PI) }
+}
+export function fromLatLon(center, lat, lon) {
+  const R = 6378137
+  const k = Math.cos((center.lat * Math.PI) / 180)
+  return [((lon - center.lon) * Math.PI) / 180 * R * k, -((lat - center.lat) * Math.PI) / 180 * R]
+}
+
+const C_FREE = new THREE.Color('#2ecc71')
+const C_SLOW = new THREE.Color('#f5a524')
+const C_JAM = new THREE.Color('#e5383b')
+const C_STOP = new THREE.Color('#8a0f14')
+export function congestionColor(c, out = new THREE.Color()) {
+  if (c < 0.35) return out.copy(C_FREE).lerp(C_SLOW, c / 0.35)
+  if (c < 0.65) return out.copy(C_SLOW).lerp(C_JAM, (c - 0.35) / 0.3)
+  return out.copy(C_JAM).lerp(C_STOP, Math.min(1, (c - 0.65) / 0.35))
+}

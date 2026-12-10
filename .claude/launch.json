@@ -1,0 +1,13 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "rajkot", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev", "--", "--port", "5173", "--strictPort"], "port": 5173 },
+    {
+      "name": "rajkot-check",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": ["vite", "--port", "5180", "--strictPort", "--bypass-lock"],
+      "port": 5180,
+      "env": { "SHOT_DIR": "/private/tmp/claude-501/s/839961547029/scratchpad/shots" }
+    }
+  ]
+}

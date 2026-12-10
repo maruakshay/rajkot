@@ -1,0 +1,40 @@
+# Rajkot 3D · Live
+
+A 3D model of Rajkot built with React, Vite and three.js (react-three-fiber). Roads, buildings, lakes, rivers and parks come from OpenStreetMap.
+
+## Run
+
+```bash
+npm install
+npm run dev
+```
+
+## Live traffic
+
+- Heavy traffic: roads turn red, thousands of vehicles (bikes, auto-rickshaws, cars, buses) queue in stop-and-go jams, and smog hangs over the city.
+- Quiet: roads turn green, the streets are almost empty, the air is clear and birds fly over the lakes.
+- Real-time data: set `VITE_TOMTOM_KEY` in `.env.local` (git-ignored) to a key from https://developer.tomtom.com. The app samples the 30 main roads every 10 minutes and paints each measured segment onto the matching roads. Without a key, it models Rajkot's usual traffic for the current IST time.
+- Note: `VITE_` variables are bundled into the page, so restrict the key to your domain in the TomTom dashboard before deploying.
+- The **Live / Rush hour / Peaceful** buttons let you preview each mood.
+
+## Realism
+
+- Vehicles: two-wheelers with riders, auto-rickshaws, cars and city buses, all with head and tail lights. They drive on the left, keep to lanes, follow the car ahead (Intelligent Driver Model) and stop at signals, so jams form real queues.
+- City: buildings with windows, floors and shop fronts, lit windows at night, black rooftop water tanks, avenue and park trees, footpaths, medians, lane markings and dry soil ground.
+- People: walkers on footpaths along main roads and in parks. Crowds grow in the morning and evening.
+- Places of worship: 299 temples (Nagara shikhara, kalash and saffron flag), plus mosques, churches and a gurdwara. Each one sits on its own building, taken from Overture and OSM places. They are floodlit at night.
+- Light: the sun follows the real IST time (or the Day / Sunset / Night presets), with shadows, ambient occlusion, sky reflections, bloom on lights at night, and smog when traffic is heavy.
+
+## Address search
+
+Type to get instant matches from Rajkot's roads, landmarks, sights and about 15,500 shops and businesses (Overture). With a TomTom key, typing also gives house-level addresses. Press Enter to look up any full address with OpenStreetMap Nominatim. The camera then flies to the result and drops a blue pin.
+
+## Map data
+
+- Roads, water, parks and named places: `npm run fetch-data` downloads fresh data from the Overpass API into `public/data/rajkot.json`. Map data © OpenStreetMap contributors.
+- Buildings and places: `scripts/fetch_overture.py` reads the Overture Maps release (now 2026-11-18) with DuckDB into `public/data/overture.json`. This gives 115,019 buildings from OSM, Microsoft and Google footprints, and 15,555 places. To update, change `RELEASE` in the script and run it with Python and `duckdb` installed.
+- The city is built in a Web Worker (`src/city/worker.js`), so the page stays responsive while it loads.
+
+## Best of Rajkot
+
+`src/sights.js` lists the sights. Pick one in the side panel, or click its pin, to fly the camera there. Sights marked `approx` are not tagged in OSM, so their positions are estimates.
