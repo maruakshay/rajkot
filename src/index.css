@@ -13,6 +13,9 @@ canvas { display: block; }
 }
 .top-left { top: 16px; left: 16px; width: 300px; }
 .title { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; display: flex; align-items: center; gap: 8px; }
+.byline { font-size: 12px; color: #6b6f76; margin: 2px 0 4px; }
+.byline a { color: #1f6feb; font-weight: 600; text-decoration: none; }
+.byline a:hover { text-decoration: underline; }
 .live { font-size: 11px; font-weight: 700; color: #e5383b; letter-spacing: 0.1em; }
 .live-dot { width: 9px; height: 9px; border-radius: 50%; background: #e5383b; animation: pulse 1.4s infinite; }
 @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(229, 56, 59, 0.6); } 70% { box-shadow: 0 0 0 9px rgba(229, 56, 59, 0); } 100% { box-shadow: 0 0 0 0 rgba(229, 56, 59, 0); } }

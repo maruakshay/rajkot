@@ -44,6 +44,12 @@ export default function Overlay(props) {
             {ctlOpen ? '–' : '+'}
           </button>
         </div>
+        <div className="byline">
+          Built by{' '}
+          <a href="https://akshaymaru.xyz" target="_blank" rel="noopener">
+            Akshay Maru
+          </a>
+        </div>
         <div className="clock">
           {now.date.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} IST ·{' '}
           {now.date.toLocaleDateString('en-IN', { weekday: 'long' })}
