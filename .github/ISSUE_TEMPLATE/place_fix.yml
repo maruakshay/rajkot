@@ -1,0 +1,48 @@
+name: Wrong or missing place
+description: A temple, sight, road, building or shop is wrong, missing or in the wrong spot.
+labels: [map-data]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of place?
+      options:
+        - Temple, mosque, church, gurdwara or other place of worship
+        - Sight in "Best of Rajkot"
+        - Road
+        - Building
+        - Shop, business or address in search
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: name
+    attributes:
+      label: Name of the place
+      placeholder: e.g. Panchnath Mahadev Mandir
+    validations:
+      required: true
+  - type: dropdown
+    id: problem
+    attributes:
+      label: What is wrong?
+      options:
+        - Missing
+        - Wrong position
+        - Wrong type (for example a temple shown as a mosque)
+        - Wrong name
+        - It no longer exists
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Correct location
+      description: An OpenStreetMap link, or latitude and longitude (right-click the map at openstreetmap.org and choose "Show address").
+      placeholder: https://www.openstreetmap.org/#map=19/22.2984/70.7964
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: Local details help, for example "entrance faces Kalawad Road".

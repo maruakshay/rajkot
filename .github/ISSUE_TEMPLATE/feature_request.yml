@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest an idea for Rajkot 3D.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+      description: Describe the feature and why it would be useful.
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could it work?
+      description: Optional. Ideas on how it could look or be built, and any data sources (they must be openly licensed).
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to build this myself

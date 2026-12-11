@@ -38,3 +38,14 @@ Type to get instant matches from Rajkot's roads, landmarks, sights and about 15,
 ## Best of Rajkot
 
 `src/sights.js` lists the sights. Pick one in the side panel, or click its pin, to fly the camera there. Sights marked `approx` are not tagged in OSM, so their positions are estimates.
+
+## Contributing
+
+Contributions are welcome: map fixes, new sights, bug fixes and features. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started. To report a wrong or missing temple or place, use the "Wrong or missing place" issue form. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Code: [MIT](LICENSE). Map data: © OpenStreetMap contributors (ODbL) and Overture Maps Foundation (ODbL, CDLA-Permissive-2.0). Traffic and search: © TomTom.
+
+Built by [Akshay Maru](https://akshaymaru.xyz).
+
