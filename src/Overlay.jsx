@@ -28,6 +28,7 @@ export default function Overlay(props) {
   const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches
   const [ctlOpen, setCtlOpen] = useState(!narrow)
   const [sightsOpen, setSightsOpen] = useState(!narrow)
+  const [creditsOpen, setCreditsOpen] = useState(!narrow)
   useEffect(() => {
     const id = setInterval(() => setNow(istNow()), 1000)
     return () => clearInterval(id)
@@ -119,7 +120,7 @@ export default function Overlay(props) {
         {sightsOpen && (
         <ol>
           {SIGHTS.map((s, i) => (
-            <li key={s.name} className={activeSight === i ? 'on' : ''} onClick={() => onSelectSight(i)}>
+            <li key={s.name} className={activeSight === i ? 'on' : ''} onClick={() => (onSelectSight(i), narrow && setSightsOpen(false))}>
               <span className="n">{i + 1}</span>
               <span className="nm">{s.name}</span>
               <span className="tg">{s.tag}</span>
@@ -164,7 +165,12 @@ export default function Overlay(props) {
         </div>
       )}
 
-      <div className="attrib">
+      {narrow && (
+        <button className="attrib-btn" onClick={() => setCreditsOpen((v) => !v)} aria-label="Map data credits" aria-expanded={creditsOpen}>
+          {creditsOpen ? '×' : 'i'}
+        </button>
+      )}
+      <div className="attrib" hidden={!creditsOpen}>
         {city?.release && <>{city.buildingCount.toLocaleString('en-IN')} buildings · Overture Maps {city.release.slice(0, 10)} · </>}
         {city?.heights && (
           <>

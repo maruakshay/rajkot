@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { Q } from '../quality.js'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -68,7 +69,7 @@ const TYPES = [
   { key: 'car', share: 0.34, len: 4.3, vmax: 14, colors: ['#f4f4f4', '#f4f4f4', '#c7cbd1', '#9aa0a8', '#1f2a44', '#8c1c13', '#2b2b2b', '#5b7fa6', '#b88a2f'] },
   { key: 'bus', share: 0.06, len: 11, vmax: 11, colors: ['#c0392b', '#d35400', '#1f6fb2'] },
 ]
-const MAX = 14000
+const MAX = Q.vehicles
 const S0 = 1.6, T = 1.1, A = 1.6, Bd = 3.0 // IDM params
 const CYCLE = 70, GREEN = 32, AMBER = 3
 

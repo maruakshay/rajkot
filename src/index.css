@@ -114,3 +114,28 @@ canvas { display: block; }
   .search { bottom: 16px; }
   .sight-card { bottom: auto; top: 50%; }
 }
+
+/* Phones: keep the city visible. Panels sit above the iOS / Android browser bars and the
+   home indicator, the credits fold into an "i" button, and nothing overlaps the search box. */
+html, body, #root { height: 100dvh; }
+.attrib-btn { display: none; }
+@media (max-width: 760px) {
+  .overlay { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .top-left { top: calc(10px + env(safe-area-inset-top)); left: 10px; width: calc(100% - 20px); max-height: 55%; }
+  .byline, .clock { font-size: 11px; }
+  .clock { margin-bottom: 8px; }
+  .mood-label { font-size: 14px; }
+  .search { left: 10px; right: 52px; transform: none; width: auto; min-width: 0; bottom: calc(10px + env(safe-area-inset-bottom)); }
+  .search-box { padding: 9px 12px; }
+  .search-box input { font-size: 16px; } /* 16px stops iOS zooming the page on focus */
+  .sights { left: 10px; right: 10px; width: auto; bottom: calc(64px + env(safe-area-inset-bottom)); max-height: 42%; padding: 10px 12px; }
+  .sights-title { font-size: 15px; margin-bottom: 4px; }
+  .sights li { padding: 9px 6px; }
+  .tour button { padding: 10px; }
+  .sight-card { top: auto; bottom: calc(158px + env(safe-area-inset-bottom)); width: calc(100% - 20px); z-index: 2; max-height: 40%; overflow-y: auto; }
+  .hover { display: none; }
+  .attrib-btn { display: grid; place-items: center; position: absolute; right: 10px; bottom: calc(13px + env(safe-area-inset-bottom)); width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.85); color: #333; font: 700 14px Georgia, serif; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); pointer-events: auto; }
+  .attrib { left: 10px; right: 10px; bottom: calc(58px + env(safe-area-inset-bottom)); z-index: 3; font-size: 10px; line-height: 1.4; padding: 5px 8px; background: rgba(255, 255, 255, 0.92); border-radius: 8px; }
+  .attrib[hidden] { display: none; }
+  .loading-pill { top: auto; bottom: calc(110px + env(safe-area-inset-bottom)); }
+}

@@ -5,6 +5,7 @@ import Scene from './city/Scene.jsx'
 import Overlay from './Overlay.jsx'
 import { useTraffic } from './traffic.js'
 import { SIGHTS, sightPos } from './sights.js'
+import { Q } from './quality.js'
 
 export default function App() {
   const [error, setError] = useState(null)
@@ -66,7 +67,7 @@ export default function App() {
           shadows
           gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
           camera={{ position: [520, 430, 820], fov: 42, near: 3, far: 16000 }}
-          dpr={[1, 1.75]}
+          dpr={Q.dpr}
         >
           <Suspense fallback={null}>
             <Scene

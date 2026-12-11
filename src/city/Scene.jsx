@@ -16,6 +16,7 @@ import Sights, { Pin } from './Sights.jsx'
 import { Trees, SunLight, CameraRig } from './Props.jsx'
 import { useReveal, Buildings, RoofTanks } from './Reveal.jsx'
 import { istNow } from '../traffic.js'
+import { Q, MOBILE } from '../quality.js'
 
 const PRESET_HOURS = { day: 11, sunset: 18.2, night: 22 }
 
@@ -100,7 +101,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
           distance={45000}
         />
       )}
-      {sun.night > 0.3 && <Stars radius={12000} depth={3000} count={5000} factor={150} fade />}
+      {sun.night > 0.3 && <Stars radius={12000} depth={3000} count={Q.stars} factor={150} fade />}
       <Environment frames={1} resolution={128} environmentIntensity={0.12 + day * 0.28} key={Math.round(hour * 4) + mood}>
         {day > 0.05 ? <Sky sunPosition={sun.dir.map((v) => v * 1000)} distance={400} /> : <color attach="background" args={['#18203a']} />}
       </Environment>
@@ -122,7 +123,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
         geometry={city.majorGeo}
         material={mats.major}
         receiveShadow
-        onPointerMove={(e) => {
+        onPointerMove={MOBILE ? undefined : (e) => {
           const idx = city.triToRoad[e.faceIndex]
           if (idx === undefined || idx === lastHover.current) return
           lastHover.current = idx
@@ -165,7 +166,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
       <MapControls makeDefault maxPolarAngle={Math.PI / 2.15} minDistance={25} maxDistance={9000} screenSpacePanning={false} enableDamping dampingFactor={0.08} />
 
       <EffectComposer multisampling={0} enableNormalPass={false}>
-        <N8AO halfRes aoRadius={10} distanceFalloff={0.6} intensity={2.2} quality="medium" />
+        {Q.ao && <N8AO halfRes aoRadius={10} distanceFalloff={0.6} intensity={2.2} quality="medium" />}
         <Bloom luminanceThreshold={0.95} luminanceSmoothing={0.2} intensity={0.25 + sun.night * 1.1} mipmapBlur />
         <ToneMapping mode={ToneMappingMode.ACES_FILMIC} />
         <SMAA />

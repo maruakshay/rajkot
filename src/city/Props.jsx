@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
+import { Q } from '../quality.js'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -114,7 +115,7 @@ export function SunLight({ dir, intensity, color }) {
       intensity={intensity}
       color={color}
       castShadow
-      shadow-mapSize={[4096, 4096]}
+      shadow-mapSize={[Q.shadowMap, Q.shadowMap]}
       shadow-camera-near={100}
       shadow-camera-far={9000}
       shadow-bias={-0.0004}

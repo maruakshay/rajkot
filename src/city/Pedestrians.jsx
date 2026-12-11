@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { Q } from '../quality.js'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { Y } from './geometry.js'
 
 // People walking on footpaths beside main roads and doing laps in parks (never on the carriageway).
 // Crowd size follows the time of day: morning walkers, busy evenings, quiet nights.
-const MAX = 6000
+const MAX = Q.people
 const SKIN = ['#8d5524', '#a0673e', '#c68642', '#7a4a2a', '#b07a4f', '#94603a']
 const CLOTHES = ['#f4f1ea', '#f4f1ea', '#9cc3e6', '#e38b2c', '#7d1f2b', '#2f7d4f', '#e9c93b', '#d6567f', '#243b6b', '#1c1c1c', '#c94c3c', '#6b4fa0']
 const LOWER = ['#2b2b33', '#3b4252', '#5a4632', '#1f2a44', '#e9e4d8']

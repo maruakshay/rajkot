@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react'
+import { Q } from '../quality.js'
 import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { fromLatLon, toLatLon } from './geometry.js'
@@ -16,9 +17,9 @@ import { U } from './materials.js'
 // never stored, as Esri's terms require.
 export const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_KEY
 const URL_T = (z, x, y) => `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?token=${ARCGIS_KEY}`
-const MAX_TILES = 320
+const MAX_TILES = Q.satTiles
 const BASE_Z = 14
-const RT_SIZE = 2048
+const RT_SIZE = Q.satRT
 const SAT_LAYER = 5
 
 // Web Mercator tile maths
