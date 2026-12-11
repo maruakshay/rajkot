@@ -327,6 +327,43 @@ function addBuilding(B, ring, h, color, style, seed) {
   return range
 }
 
+// Stone plinth filling a temple's footprint; returns where the temple model stands: the
+// centre of the footprint's box along its longest side, a size that fits, and a rotation.
+function addPlinth(B, ring, h, color) {
+  const r = cleanRing(ring)
+  const ccw = ringArea(r) > 0
+  const plain = () => [0, -1, h + 50, 0] // wall length -1: no windows, no satellite roof
+  let longest = 0, ux = 1, uz = 0
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i], b = r[(i + 1) % r.length]
+    const dx = b[0] - a[0], dz = b[1] - a[1]
+    const len = Math.hypot(dx, dz)
+    if (len < 0.01) continue
+    if (len > longest) (longest = len), (ux = dx / len), (uz = dz / len)
+    const out = ccw ? [dz / len, 0, -dx / len] : [-dz / len, 0, dx / len]
+    tri(B, [a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], h, b[1]], out, color)
+    B.extLast(plain)
+    tri(B, [a[0], 0, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], out, color)
+    B.extLast(plain)
+  }
+  const tris = r.length <= 5 && isConvex(r) ? fan(r.length) : THREE.ShapeUtils.triangulateShape(r.map((p) => new THREE.Vector2(p[0], p[1])), [])
+  for (const [i, j, k] of tris) {
+    tri(B, [r[i][0], h, r[i][1]], [r[j][0], h, r[j][1]], [r[k][0], h, r[k][1]], UP, color)
+    B.extLast(plain)
+  }
+  // oriented box: u along the longest side, v across
+  const vx = -uz, vz = ux
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity
+  for (const [x, z] of r) {
+    const u = x * ux + z * uz, v = x * vx + z * vz
+    ;(u0 = Math.min(u0, u)), (u1 = Math.max(u1, u)), (v0 = Math.min(v0, v)), (v1 = Math.max(v1, v))
+  }
+  const um = (u0 + u1) / 2, vm = (v0 + v1) / 2
+  // models are about 1.2 wide and 1.4 long at size 1, long side along their z
+  const size = Math.min(32, Math.max(3.5, Math.min((v1 - v0) / 1.25, (u1 - u0) / 1.45)))
+  return { cx: um * ux + vm * vx, cz: um * uz + vm * vz, size, rot: Math.atan2(ux, uz) }
+}
+
 function buildingHeight(b, i, area) {
   // measured height (Open Buildings 2.5D or OSM): snap to whole 3.2 m floors plus the parapet
   if (b.h) return Math.max(1, Math.round((b.h - PARAPET) / 3.2)) * 3.2 + PARAPET
@@ -969,9 +1006,59 @@ export function buildCity(data) {
   const tankTile = []
   const bH = new Float32Array(data.buildings.length)
   const bA = new Float32Array(data.buildings.length)
+  // ---------- places of worship. A low building at a temple / mosque / church point IS that
+  // place: it is replaced by the model, standing on the ground on a plinth that fills the
+  // footprint. Points inside tall or very large buildings (trust offices, prayer halls in
+  // apartment blocks) get nothing on the roof. Points with no building get a small shrine.
+  const FAITH = [
+    [/hindu|jain|buddhist|temple|mandir|derasar|swaminarayan|ashram/i, 0],
+    [/muslim|mosque|masjid|dargah/i, 1],
+    [/christian|catholic|church/i, 2],
+    [/sikh|gurdwara/i, 3],
+  ]
+  const faithOf = (txt) => {
+    for (const [re, t] of FAITH) if (re.test(txt)) return t
+    return -1
+  }
+  const worshipSrc = [
+    ...data.places.filter((p) => p.kind === 'place_of_worship').map((p) => ({ p: p.p, t: Math.max(0, faithOf(p.name || '')), osm: true })),
+    ...(data.businesses || []).filter((p) => /place of worship|religious organization/.test(p.cat)).map((p) => ({ p: p.p, t: faithOf(p.cat + ' ' + p.name) })),
+  ].filter((w) => w.t >= 0)
+  const templeOf = new Map() // building index -> faith
+  const shrines = []
+  {
+    const taken = []
+    for (const w of worshipSrc) {
+      const [x, z] = w.p
+      if (taken.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 25)) continue
+      taken.push([x, z])
+      const bi = blocked.find(x, z)
+      if (bi >= 0) {
+        if (templeOf.has(bi)) continue
+        const b = data.buildings[bi]
+        const area = Math.abs(ringArea(cleanRing(b.pts)))
+        const h = buildingHeight(b, bi, area)
+        if (area < 12 || h > 14 || area > (w.osm ? 6000 : 1200)) continue
+        templeOf.set(bi, w.t)
+      } else if (!roadGrid.onRoad(x, z, 1.5)) shrines.push([x, z, w.t])
+    }
+  }
+  const worship = []
+  const worshipTile = []
+  const templeStone = new THREE.Color('#ddd2bd')
+
   data.buildings.forEach((b, i) => {
     const area0 = Math.abs(ringArea(cleanRing(b.pts)))
     if (area0 < 8) return
+    if (templeOf.has(i)) {
+      const T = tileOf(b.pts[0][0], b.pts[0][1])
+      bTile[i] = T.idx
+      for (const [x, z] of b.pts) (T.x0 = Math.min(T.x0, x)), (T.x1 = Math.max(T.x1, x)), (T.z0 = Math.min(T.z0, z)), (T.z1 = Math.max(T.z1, z))
+      const f = addPlinth(T.B, b.pts, 0.8, templeStone)
+      worship.push(f.cx, 0.8, f.cz, f.size, templeOf.get(i), f.rot)
+      worshipTile.push(T.idx)
+      return
+    }
     const h = buildingHeight(b, i, area0)
     bA[i] = area0
     const tone = hash01(i * 3 + 1) < 0.12 ? PAINTED[Math.floor(hash01(i * 5) * PAINTED.length)] : BUILDING_TONES[Math.floor(hash01(i) * BUILDING_TONES.length)]
@@ -1007,37 +1094,7 @@ export function buildCity(data) {
     }
   })
 
-  // ---------- places of worship: shikhara / dome / spire on the building's roof (or a small shrine)
-  const FAITH = [
-    [/hindu|jain|buddhist|temple|mandir|derasar|swaminarayan|ashram/i, 0],
-    [/muslim|mosque|masjid|dargah/i, 1],
-    [/christian|catholic|church/i, 2],
-    [/sikh|gurdwara/i, 3],
-  ]
-  const faithOf = (txt) => {
-    for (const [re, t] of FAITH) if (re.test(txt)) return t
-    return -1
-  }
-  const worshipSrc = [
-    ...(data.businesses || []).filter((p) => /place of worship|religious organization/.test(p.cat)).map((p) => ({ p: p.p, t: faithOf(p.cat + ' ' + p.name) })),
-    ...data.places.filter((p) => p.kind === 'place_of_worship').map((p) => ({ p: p.p, t: Math.max(0, faithOf(p.name || '')) })),
-  ].filter((w) => w.t >= 0)
-  const worship = []
-  const worshipTile = []
-  const taken = []
-  for (const w of worshipSrc) {
-    const [x, z] = w.p
-    if (taken.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 25)) continue
-    taken.push([x, z])
-    const bi = blocked.find(x, z)
-    if (bi >= 0 && bH[bi] > 0) {
-      const r = cleanRing(data.buildings[bi].pts)
-      const c = r.reduce((a, p) => [a[0] + p[0] / r.length, a[1] + p[1] / r.length], [0, 0])
-      const size = Math.min(16, Math.max(4, Math.sqrt(bA[bi]) * 0.6))
-      worship.push(c[0], bH[bi], c[1], size, w.t, hash01(bi) * 6.28)
-      worshipTile.push(bTile[bi])
-    } else worship.push(x, 0, z, 6, w.t, hash01(Math.round(x * 7 + z)) * 6.28), worshipTile.push(-1)
-  }
+  for (const [x, z, t] of shrines) worship.push(x, 0, z, 5, t, hash01(Math.round(x * 7 + z)) * 6.28), worshipTile.push(-1)
 
   // ---------- water, rivers, parks
   const water = buf()

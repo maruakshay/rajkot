@@ -59,7 +59,7 @@ export function buildingMaterial() {
     frag: {
       color_fragment: /* glsl */ `
         float isWall = 1.0 - step(0.5, abs(vWN.y));
-        float isRoof = step(0.5, vWN.y);
+        float isRoof = step(0.5, vWN.y) * step(-0.5, vB.y); // wall length -1 marks temple plinths
         float H = vB.z, L = vB.y, u = vB.x;
         float style = floor(vB.w), brnd = fract(vB.w);
         float y = vWPos.y;
@@ -86,6 +86,11 @@ export function buildingMaterial() {
         base *= 1.0 - dirt;
         base *= 0.93 + 0.12 * vnoise(vec2(u, y) * 0.6 + brnd * 9.0);
 
+        // corner pillars (RCC columns show at wall ends) and a darker base band
+        float pillar = wallOK * step(2.0, floorI + 1.0) * (1.0 - step(0.45, u) * step(u, L - 0.45)) * (1.0 - para);
+        base = mix(base, base * 1.07, pillar * fade);
+        base = mix(base, base * 0.74, isWall * (1.0 - step(0.45, y)));
+
         // floor slab lines
         float slab = upper * (1.0 - smoothstep(0.0, 0.07, fy));
         base *= 1.0 - 0.16 * slab * fade;
@@ -93,6 +98,7 @@ export function buildingMaterial() {
         vec3 glass = pow(mix(vec3(0.15, 0.19, 0.23), vec3(0.42, 0.5, 0.58), rnd * 0.7), vec3(2.2));
         float win = 0.0;
         float bal = 0.0;
+        float frameW = 0.0;
         if (style < 0.5) {
           // apartments: punched windows, balconies in some bay columns, AC units
           bal = upper * step(0.55, colR) * step(3.0, L);
@@ -107,11 +113,17 @@ export function buildingMaterial() {
           base = mix(base, mix(base * 0.42, vec3(0.05), bars * 0.6), rail * fade);
           float ac = upper * (1.0 - bal) * step(rnd, 0.22) * step(0.81, fx) * step(fx, 0.97) * step(0.32, fy) * step(fy, 0.52);
           base = mix(base, vec3(0.62, 0.62, 0.6), ac * fade);
-          // window grille and sill
+          // window frame, sill and a concrete sunshade (chajja) with its shadow
           float sill = upper * (1.0 - bal) * step(0.2, fx) * step(fx, 0.8) * step(0.26, fy) * step(fy, 0.3);
           base = mix(base, base * 1.2, sill * fade);
+          float chajja = upper * (1.0 - bal) * step(0.16, fx) * step(fx, 0.84) * step(0.87, fy) * step(fy, 0.93);
+          base = mix(base, base * 1.22, chajja * fade);
+          base = mix(base, base * 0.7, upper * (1.0 - bal) * step(0.16, fx) * step(fx, 0.84) * step(0.93, fy) * step(fy, 0.97) * fade);
+          float inner = step(0.245, fx) * step(fx, 0.755) * step(0.33, fy) * step(fy, 0.83);
+          frameW = w * (1.0 - inner) * (1.0 - bal);
           glass *= 1.0 - 0.6 * step(abs(fx - 0.5), 0.012) - 0.4 * step(abs(fy - 0.58), 0.01);
           glass *= mix(1.0, 0.45, bal);
+          glass *= 1.0 - 0.35 * smoothstep(0.7, 0.83, fy) * (1.0 - bal); // chajja shadow on the glass
         } else if (style < 1.5) {
           // commercial: continuous glazing bands with thin mullions
           win = upper * step(0.25, fy) * step(fy, 0.92) * step(0.02, fx) * step(fx, 0.98);
@@ -122,6 +134,8 @@ export function buildingMaterial() {
           float w = step(0.32, fx) * step(fx, 0.68) * step(0.32, fy) * step(fy, 0.8) * step(0.3, rnd);
           win = upper * w;
           float shutter = upper * w * (step(fx, 0.37) + step(0.63, fx));
+          float chajja = upper * step(0.3, rnd) * step(0.27, fx) * step(fx, 0.73) * step(0.82, fy) * step(fy, 0.88);
+          base = mix(base, base * 1.2, chajja * fade);
           glass = mix(glass, pow(vec3(0.33, 0.22, 0.13), vec3(2.2)), shutter);
           float plinth = isWall * (1.0 - step(0.6, y));
           base = mix(base, base * 0.7, plinth);
@@ -147,6 +161,9 @@ export function buildingMaterial() {
         base = mix(base, diffuseColor.rgb * 1.25, isWall * step(H - 0.12, y) * step(y, H + 0.01));
 
         win *= fade;
+        vec3 frameC = mix(vec3(0.62, 0.6, 0.57), vec3(0.08), step(0.6, brnd)); // white or dark aluminium frames
+        win *= 1.0 - frameW;
+        base = mix(base, frameC, frameW * fade);
         diffuseColor.rgb = mix(base, glass, win);
         float bLit = step(0.5, rnd) * win;
         float shopLit = shutterA * open + sign;
