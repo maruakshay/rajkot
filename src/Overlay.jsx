@@ -166,6 +166,15 @@ export default function Overlay(props) {
 
       <div className="attrib">
         {city?.release && <>{city.buildingCount.toLocaleString('en-IN')} buildings · Overture Maps {city.release.slice(0, 10)} · </>}
+        {city?.heights && (
+          <>
+            Heights:{' '}
+            <a href="https://doi.org/10.5194/essd-16-5357-2024" target="_blank" rel="noreferrer">
+              {city.heights.source}
+            </a>{' '}
+            ({city.heights.year}, {city.heights.license}) ·{' '}
+          </>
+        )}
         Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
         {traffic?.source === 'tomtom' && <> · Traffic © TomTom</>}
         {ARCGIS_KEY && showSatellite && <> · Imagery © Esri, Maxar, Earthstar Geographics</>}

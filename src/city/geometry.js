@@ -328,7 +328,8 @@ function addBuilding(B, ring, h, color, style, seed) {
 }
 
 function buildingHeight(b, i, area) {
-  if (b.h) return b.h
+  // measured height (Open Buildings 2.5D or OSM): snap to whole 3.2 m floors plus the parapet
+  if (b.h) return Math.max(1, Math.round((b.h - PARAPET) / 3.2)) * 3.2 + PARAPET
   const r = hash01(i * 7 + 3)
   const lv = (n) => n * 3.2 + PARAPET
   if (!b.kind) {
@@ -1096,6 +1097,7 @@ export function buildCity(data) {
     searchIndex,
     buildingCount: data.buildings.length,
     release: data.release,
+    heights: data.heights || null,
   }
 }
 

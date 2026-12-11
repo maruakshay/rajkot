@@ -28,6 +28,7 @@ self.onmessage = async ({ data: { base } }) => {
       })
       osm.businesses = ov.places
       osm.release = ov.release
+      osm.heights = ov.heights || null
     }
     t0 = performance.now()
     const city = buildCity(osm)
