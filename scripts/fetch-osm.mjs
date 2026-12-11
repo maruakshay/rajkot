@@ -13,6 +13,7 @@ const query = `
 (
   way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](${b});
   way["building"](${b});
+  way["railway"="rail"](${b});
   way["natural"="water"](${b});
   way["water"](${b});
   way["waterway"~"^(river|stream|canal)$"](${b});
@@ -37,6 +38,8 @@ const proj = (lat, lon) => [
 const endpoints = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ]
 
 async function run() {
@@ -58,7 +61,7 @@ async function run() {
   }
   if (!json) throw new Error('All Overpass endpoints failed')
 
-  const out = { center: CENTER, bbox: BBOX, roads: [], buildings: [], water: [], rivers: [], parks: [], places: [] }
+  const out = { center: CENTER, bbox: BBOX, roads: [], rails: [], buildings: [], water: [], rivers: [], parks: [], places: [] }
   for (const el of json.elements) {
     const t = el.tags || {}
     if (el.type === 'node') {
@@ -68,7 +71,13 @@ async function run() {
     if (!el.geometry) continue
     const pts = el.geometry.map((g) => proj(g.lat, g.lon))
     if (t.highway) {
-      out.roads.push({ id: el.id, type: t.highway, name: t['name:en'] || t.name || null, lanes: +t.lanes || 0, oneway: t.oneway === 'yes', pts })
+      const road = { id: el.id, type: t.highway, name: t['name:en'] || t.name || null, lanes: +t.lanes || 0, oneway: t.oneway === 'yes', pts }
+      // flyovers and bridges: the app raises bridge decks that cross roads or railways
+      if (t.bridge && t.bridge !== 'no') road.bridge = 1
+      if (t.layer && +t.layer) road.layer = +t.layer
+      out.roads.push(road)
+    } else if (t.railway === 'rail') {
+      out.rails.push({ pts, bridge: t.bridge && t.bridge !== 'no' ? 1 : 0 })
     } else if (t.building) {
       let h = parseFloat(t.height)
       if (!h && t['building:levels']) h = parseFloat(t['building:levels']) * 3.2
@@ -87,6 +96,6 @@ async function run() {
   }
   mkdirSync('public/data', { recursive: true })
   writeFileSync('public/data/rajkot.json', JSON.stringify(out))
-  console.log(`roads ${out.roads.length}, buildings ${out.buildings.length}, water ${out.water.length}, rivers ${out.rivers.length}, parks ${out.parks.length}, places ${out.places.length}`)
+  console.log(`roads ${out.roads.length} (${out.roads.filter((r) => r.bridge).length} bridges), rails ${out.rails.length}, buildings ${out.buildings.length}, water ${out.water.length}, rivers ${out.rivers.length}, parks ${out.parks.length}, places ${out.places.length}`)
 }
 run()

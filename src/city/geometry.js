@@ -89,7 +89,7 @@ export function toGeometry(o) {
   g.computeBoundingSphere()
   return g
 }
-const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'minorGeo', 'waterGeo', 'parkGeo']
+const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'minorGeo', 'waterGeo', 'parkGeo']
 export function transferList(city) {
   const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer]
   for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
@@ -156,6 +156,10 @@ function offsetLine(pts, off) {
   return pts.map((p, i) => [p[0] + N[i][0] * off, p[1] + N[i][1] * off])
 }
 
+// y may be one number or an array with a height per polyline vertex (flyover ramps)
+const yAt = (y, i) => (typeof y === 'number' ? y : y[i])
+const addY = (y, base) => (typeof y === 'number' ? y + base : y.map((v) => v + base))
+
 // Ribbon along a polyline; returns vertices written
 function addRibbon(B, pts, w, y, color) {
   const n = pts.length
@@ -163,10 +167,11 @@ function addRibbon(B, pts, w, y, color) {
   const N = normals(pts), h = w / 2
   const start = B.n
   for (let i = 0; i < n - 1; i++) {
-    const L0 = [pts[i][0] + N[i][0] * h, y, pts[i][1] + N[i][1] * h]
-    const R0 = [pts[i][0] - N[i][0] * h, y, pts[i][1] - N[i][1] * h]
-    const L1 = [pts[i + 1][0] + N[i + 1][0] * h, y, pts[i + 1][1] + N[i + 1][1] * h]
-    const R1 = [pts[i + 1][0] - N[i + 1][0] * h, y, pts[i + 1][1] - N[i + 1][1] * h]
+    const y0 = yAt(y, i), y1 = yAt(y, i + 1)
+    const L0 = [pts[i][0] + N[i][0] * h, y0, pts[i][1] + N[i][1] * h]
+    const R0 = [pts[i][0] - N[i][0] * h, y0, pts[i][1] - N[i][1] * h]
+    const L1 = [pts[i + 1][0] + N[i + 1][0] * h, y1, pts[i + 1][1] + N[i + 1][1] * h]
+    const R1 = [pts[i + 1][0] - N[i + 1][0] * h, y1, pts[i + 1][1] - N[i + 1][1] * h]
     tri(B, L0, R0, R1, UP, color)
     tri(B, L0, R1, L1, UP, color)
   }
@@ -175,15 +180,16 @@ function addRibbon(B, pts, w, y, color) {
 
 // Raised box strip along a polyline (road median / divider)
 function addCurb(B, pts, w, y0, h, color) {
-  addRibbon(B, pts, w, y0 + h, color)
+  addRibbon(B, pts, w, addY(y0, h), color)
   const L = offsetLine(pts, w / 2), R = offsetLine(pts, -w / 2)
   for (const side of [L, R]) {
     for (let i = 0; i < side.length - 1; i++) {
       const a = side[i], b = side[i + 1]
       const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz) || 1
       const out = side === L ? [dz / len, 0, -dx / len] : [-dz / len, 0, dx / len]
-      tri(B, [a[0], y0, a[1]], [b[0], y0, b[1]], [b[0], y0 + h, b[1]], out, color)
-      tri(B, [a[0], y0, a[1]], [b[0], y0 + h, b[1]], [a[0], y0 + h, a[1]], out, color)
+      const ya = yAt(y0, i), yb = yAt(y0, i + 1)
+      tri(B, [a[0], ya, a[1]], [b[0], yb, b[1]], [b[0], yb + h, b[1]], out, color)
+      tri(B, [a[0], ya, a[1]], [b[0], yb + h, b[1]], [a[0], ya + h, a[1]], out, color)
     }
   }
 }
@@ -197,12 +203,14 @@ function addDashes(B, pts, cum, off, dash, gap, width, y, color) {
     while (seg < cum.length - 2 && cum[seg + 1] < s) seg++
     const a = pts[seg], b = pts[seg + 1], f = (s - cum[seg]) / (cum[seg + 1] - cum[seg] || 1)
     const nx = N[seg][0], nz = N[seg][1]
+    hy = yAt(y, seg) + (yAt(y, seg + 1) - yAt(y, seg)) * f
     return [a[0] + (b[0] - a[0]) * f + nx * off, a[1] + (b[1] - a[1]) * f + nz * off]
   }
+  let hy = 0
   seg = 0
   for (let s = 6; s + dash < total - 6; s += dash + gap) {
-    const p = at(s), q = at(s + dash)
-    addRibbon(B, [p, q], width, y, color)
+    const p = at(s), yp = hy, q = at(s + dash)
+    addRibbon(B, [p, q], width, [yp, hy], color)
   }
 }
 
@@ -334,6 +342,226 @@ function resample(pts, step) {
   return out
 }
 
+// ---------- flyovers
+// A bridge counts as a flyover when it crosses a road or railway, or its name says so.
+// River bridges stay at ground level. Decks are DECK_H metres up (x layer) and ramp down
+// over the connecting approach roads.
+const DECK_H = 7
+const RAMP = 170
+const FLY_NAME = /flyover|over ?bridge|\bROB\b/i
+const smooth = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
+
+function segCross(a, b, c, d) {
+  const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+  return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0
+}
+function makeLineIndex(lines, cell = 100) {
+  const map = new Map()
+  lines.forEach((pts, li) => {
+    for (let i = 1; i < pts.length; i++) {
+      const [ax, az] = pts[i - 1], [bx, bz] = pts[i]
+      for (let cx = Math.floor(Math.min(ax, bx) / cell); cx <= Math.floor(Math.max(ax, bx) / cell); cx++)
+        for (let cz = Math.floor(Math.min(az, bz) / cell); cz <= Math.floor(Math.max(az, bz) / cell); cz++) {
+          const k = cx * 100003 + cz
+          let l = map.get(k)
+          if (!l) map.set(k, (l = []))
+          l.push(li, i)
+        }
+    }
+  })
+  return (pts) => {
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i]
+      for (let cx = Math.floor(Math.min(a[0], b[0]) / cell); cx <= Math.floor(Math.max(a[0], b[0]) / cell); cx++)
+        for (let cz = Math.floor(Math.min(a[1], b[1]) / cell); cz <= Math.floor(Math.max(a[1], b[1]) / cell); cz++) {
+          const l = map.get(cx * 100003 + cz)
+          if (!l) continue
+          for (let j = 0; j < l.length; j += 2) {
+            const q = lines[l[j]]
+            if (segCross(a, b, q[l[j + 1] - 1], q[l[j + 1]])) return true
+          }
+        }
+    }
+    return false
+  }
+}
+
+// Height above ground for every vertex of every road that is on or leads up to a flyover.
+// Returns Map(roadIndex -> Float32Array).
+function computeElevation(data) {
+  const roads = data.roads
+  const lenOf = (pts) => pts.reduce((a, p, i) => (i ? a + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), 0)
+  const ground = roads.filter((r) => !r.bridge && r.type !== 'service').map((r) => r.pts)
+  const crossesRoad = makeLineIndex(ground)
+  const crossesRail = makeLineIndex((data.rails || []).filter((r) => !r.bridge).map((r) => r.pts))
+  const crossesWater = makeLineIndex([...(data.rivers || []), ...(data.water || [])])
+  const fly = new Set()
+  roads.forEach((r, i) => {
+    if (!r.bridge || (r.layer ?? 1) < 1) return
+    const len = lenOf(r.pts)
+    if (FLY_NAME.test(r.name || '') || crossesRoad(r.pts) || crossesRail(r.pts) || (len > 250 && !crossesWater(r.pts))) fly.add(i)
+  })
+  const H = new Map()
+  const hOf = (i) => {
+    let h = H.get(i)
+    if (!h) H.set(i, (h = new Float32Array(roads[i].pts.length)))
+    return h
+  }
+  const key = (p) => p[0] + ',' + p[1]
+  const nodes = new Map() // vertex -> [[road, vertex], ...]
+  roads.forEach((r, ri) =>
+    r.pts.forEach((p, vi) => {
+      const k = key(p)
+      let l = nodes.get(k)
+      if (!l) nodes.set(k, (l = []))
+      l.push([ri, vi])
+    }),
+  )
+  // follow a chain of approach roads away from a deck end, up to RAMP metres
+  const chainFrom = (ri, vi) => {
+    const chain = []
+    let len = 0, cur = ri, at = vi
+    for (let guard = 0; guard < 8 && len < RAMP; guard++) {
+      const pts = roads[cur].pts
+      const fwd = at === 0
+      if (!fwd && at !== pts.length - 1) break // joins in the middle of a road: not an approach
+      chain.push([cur, fwd])
+      len += lenOf(pts)
+      const far = pts[fwd ? pts.length - 1 : 0]
+      const next = (nodes.get(key(far)) || []).filter(([r2]) => r2 !== cur && !fly.has(r2))
+      if (next.length !== 1 || chain.some(([c]) => c === next[0][0])) break // junction or dead end
+      ;[cur, at] = next[0]
+    }
+    return { chain, len }
+  }
+  for (const fi of fly) {
+    const r = roads[fi]
+    const deck = DECK_H * Math.max(1, r.layer ?? 1)
+    const hf = hOf(fi)
+    hf.fill(deck)
+    for (const end of [0, r.pts.length - 1]) {
+      const links = (nodes.get(key(r.pts[end])) || []).filter(([r2]) => r2 !== fi)
+      if (links.some(([r2]) => fly.has(r2))) continue // the deck continues
+      const approaches = links.map(([r2, v2]) => chainFrom(r2, v2)).filter((c) => c.chain.length)
+      if (!approaches.length) {
+        // no approach road: ramp down inside the deck itself
+        const pts = r.pts, n = pts.length
+        let d = 0
+        const L = Math.min(RAMP, lenOf(pts) / 2)
+        for (let k = 0; k < n; k++) {
+          const i = end === 0 ? k : n - 1 - k
+          if (k) d += Math.hypot(pts[i][0] - pts[end === 0 ? i - 1 : i + 1][0], pts[i][1] - pts[end === 0 ? i - 1 : i + 1][1])
+          hf[i] = Math.min(hf[i], deck * smooth(d / L))
+        }
+        continue
+      }
+      for (const { chain, len } of approaches) {
+        const L = Math.min(RAMP, len)
+        let d = 0
+        for (const [ci, fwd] of chain) {
+          const pts = roads[ci].pts, n = pts.length, h = hOf(ci)
+          for (let k = 0; k < n; k++) {
+            const i = fwd ? k : n - 1 - k
+            if (k) d += Math.hypot(pts[i][0] - pts[fwd ? i - 1 : i + 1][0], pts[i][1] - pts[fwd ? i - 1 : i + 1][1])
+            h[i] = Math.max(h[i], deck * (1 - smooth(d / L)))
+          }
+        }
+      }
+    }
+  }
+  for (const [i, h] of H) if (!h.some((v) => v > 0.05)) H.delete(i)
+  return { H, fly }
+}
+
+// Concrete deck: side walls with parapets (solid down to the ground on low ramps), the
+// slab underside, and pillars with pier caps where the deck is high.
+const C_SLAB = new THREE.Color('#cfc9bd'), C_PARAPET = new THREE.Color('#e2ddd2'), C_PILLAR = new THREE.Color('#bcb5a8')
+function addDeck(B, pts, w, h, yTop, onGround) {
+  const n = pts.length
+  const N = normals(pts)
+  const half = w / 2 + 0.3
+  const lift = (i) => h[i] > 0.6
+  for (let i = 0; i < n - 1; i++) {
+    if (!lift(i) && !lift(i + 1)) continue
+    const t0 = yTop + h[i], t1 = yTop + h[i + 1]
+    const b0 = h[i] < 3.5 ? 0 : t0 - 1.4, b1 = h[i + 1] < 3.5 ? 0 : t1 - 1.4
+    for (const side of [1, -1]) {
+      const o = half * side
+      const a = [pts[i][0] + N[i][0] * o, pts[i][1] + N[i][1] * o]
+      const b = [pts[i + 1][0] + N[i + 1][0] * o, pts[i + 1][1] + N[i + 1][1] * o]
+      const out = [N[i][0] * side, 0, N[i][1] * side]
+      const inn = [-out[0], 0, -out[2]]
+      // outer face: slab edge + parapet
+      tri(B, [a[0], b0, a[1]], [b[0], b1, b[1]], [b[0], t1 + 0.9, b[1]], out, C_SLAB)
+      tri(B, [a[0], b0, a[1]], [b[0], t1 + 0.9, b[1]], [a[0], t0 + 0.9, a[1]], out, C_SLAB)
+      // parapet inner face and top
+      const ai = [a[0] - N[i][0] * 0.25 * side, a[1] - N[i][1] * 0.25 * side]
+      const bi = [b[0] - N[i + 1][0] * 0.25 * side, b[1] - N[i + 1][1] * 0.25 * side]
+      tri(B, [ai[0], t0, ai[1]], [bi[0], t1, bi[1]], [bi[0], t1 + 0.9, bi[1]], inn, C_PARAPET)
+      tri(B, [ai[0], t0, ai[1]], [bi[0], t1 + 0.9, bi[1]], [ai[0], t0 + 0.9, ai[1]], inn, C_PARAPET)
+      tri(B, [a[0], t0 + 0.9, a[1]], [b[0], t1 + 0.9, b[1]], [bi[0], t1 + 0.9, bi[1]], UP, C_PARAPET)
+      tri(B, [a[0], t0 + 0.9, a[1]], [bi[0], t1 + 0.9, bi[1]], [ai[0], t0 + 0.9, ai[1]], UP, C_PARAPET)
+    }
+  }
+  // underside of the slab where it is off the ground
+  const under = h.map((v) => (v < 3.5 ? -1 : yTop + v - 1.4))
+  for (let i = 0; i < n - 1; i++) {
+    if (under[i] < 0 || under[i + 1] < 0) continue
+    const L0 = [pts[i][0] + N[i][0] * half, under[i], pts[i][1] + N[i][1] * half], R0 = [pts[i][0] - N[i][0] * half, under[i], pts[i][1] - N[i][1] * half]
+    const L1 = [pts[i + 1][0] + N[i + 1][0] * half, under[i + 1], pts[i + 1][1] + N[i + 1][1] * half], R1 = [pts[i + 1][0] - N[i + 1][0] * half, under[i + 1], pts[i + 1][1] - N[i + 1][1] * half]
+    tri(B, L0, R0, R1, [0, -1, 0], C_SLAB)
+    tri(B, L0, R1, L1, [0, -1, 0], C_SLAB)
+  }
+  // pillars every ~32 m, skipped where they would stand on a road below
+  let next = 16, d = 0
+  for (let i = 0; i < n - 1; i++) {
+    const [ax, az] = pts[i], [bx, bz] = pts[i + 1]
+    const seg = Math.hypot(bx - ax, bz - az)
+    while (next <= d + seg) {
+      const f = (next - d) / (seg || 1)
+      const x = ax + (bx - ax) * f, z = az + (bz - az) * f, hh = h[i] + (h[i + 1] - h[i]) * f
+      next += 32
+      if (hh < 4 || onGround(x, z)) continue
+      const ux = (bx - ax) / (seg || 1), uz = (bz - az) / (seg || 1)
+      const top = yTop + hh - 1.4
+      addBox(B, x, z, ux, uz, 1.0, Math.min(1.1, w * 0.18), 0, top - 0.8, C_PILLAR) // column
+      addBox(B, x, z, ux, uz, 1.3, w * 0.42, top - 0.8, top, C_PILLAR) // pier cap across the deck
+    }
+    d += seg
+  }
+}
+// Oriented box: half length `hl` along (ux, uz), half width `hw` across, from y0 to y1
+function addBox(B, x, z, ux, uz, hl, hw, y0, y1, color) {
+  const vx = -uz, vz = ux
+  const c = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [x + ux * hl * a + vx * hw * b, z + uz * hl * a + vz * hw * b])
+  for (let i = 0; i < 4; i++) {
+    const p = c[i], q = c[(i + 1) % 4]
+    const mx = (p[0] + q[0]) / 2 - x, mz = (p[1] + q[1]) / 2 - z
+    const out = [mx, 0, mz]
+    tri(B, [p[0], y0, p[1]], [q[0], y0, q[1]], [q[0], y1, q[1]], out, color)
+    tri(B, [p[0], y0, p[1]], [q[0], y1, q[1]], [p[0], y1, p[1]], out, color)
+  }
+  tri(B, [c[0][0], y1, c[0][1]], [c[1][0], y1, c[1][1]], [c[2][0], y1, c[2][1]], UP, color)
+  tri(B, [c[0][0], y1, c[0][1]], [c[2][0], y1, c[2][1]], [c[3][0], y1, c[3][1]], UP, color)
+}
+
+// Split a polyline into runs where the road is at ground level (for footpaths and trees)
+function groundRuns(pts, h) {
+  if (!h) return [pts]
+  const runs = []
+  let run = []
+  for (let i = 0; i < pts.length; i++) {
+    if (h[i] < 0.3) run.push(pts[i])
+    else {
+      if (run.length > 1) runs.push(run)
+      run = []
+    }
+  }
+  if (run.length > 1) runs.push(run)
+  return runs
+}
+const cumOf = (pts) => pts.reduce((a, p, i) => (a.push(i ? a[i - 1] + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), a), [])
+
 function makeBlocker(buildings, cell = 40) {
   const grid = new Map()
   buildings.forEach((b, i) => {
@@ -377,9 +605,14 @@ export function buildCity(data) {
   const walkways = []
   const footCandidates = []
   const roadGrid = makeRoadGrid()
+  const groundGrid = makeRoadGrid() // roads at ground level (pillars must not stand on them)
+  const elevGrid = makeRoadGrid() // raised roads (no trees underneath)
   const blocked = makeBlocker(data.buildings)
+  const { H: elev } = computeElevation(data)
+  const deck = buf()
+  const decks = []
 
-  for (const r of data.roads) {
+  for (const [ri, r] of data.roads.entries()) {
     const st = ROAD_STYLE[r.type] || { w: 4 }
     const w = st.w + (r.lanes > 2 ? (r.lanes - 2) * 1.5 : 0)
     const cum = [0]
@@ -387,40 +620,61 @@ export function buildCity(data) {
     const len = cum[cum.length - 1]
     if (len < 1) continue
     roadGrid.add(r.pts, w / 2)
+    const h = elev.get(ri) // per-vertex height above ground, only for flyovers and their ramps
+    if (h) elevGrid.add(r.pts, w / 2 + 2.5), decks.push([r.pts, w, h, st.major ? Y.major : Y.minor])
+    else groundGrid.add(r.pts, w / 2)
+    const lift = (y) => (h ? Array.from(h, (v) => v + y) : y)
+    const runs = groundRuns(r.pts, h)
 
     if (st.major) {
       const link = r.type.endsWith('_link')
       const twoWay = !r.oneway
       const hasMedian = twoWay && !link && w >= 11
       const lanesPerDir = r.oneway ? Math.max(1, Math.round(w / 3.5)) : Math.max(1, Math.floor((w / 2 - (hasMedian ? 0.6 : 0)) / 3.4))
-      addRibbon(foot, r.pts, w + 6, Y.footpath, paver)
-      addRibbon(major, r.pts, w, Y.major, asphalt)
+      for (const run of runs) addRibbon(foot, run, w + 6, Y.footpath, paver) // no footpath up on a flyover
+      addRibbon(major, r.pts, w, lift(Y.major), asphalt)
       const vStart = overlay.n / 3
-      const vCount = addRibbon(overlay, r.pts, w * 0.92, Y.overlay, new THREE.Color('#888'))
+      const vCount = addRibbon(overlay, r.pts, w * 0.92, lift(Y.overlay), new THREE.Color('#888'))
       // markings
-      addRibbon(marks, offsetLine(r.pts, w / 2 - 0.5), 0.2, Y.marking, white)
-      addRibbon(marks, offsetLine(r.pts, -(w / 2 - 0.5)), 0.2, Y.marking, white)
-      if (hasMedian) addCurb(median, r.pts, 1.2, Y.median, 0.35, divider)
-      else if (twoWay) addDashes(marks, r.pts, cum, 0, 3, 5, 0.18, Y.marking, yellow)
+      addRibbon(marks, offsetLine(r.pts, w / 2 - 0.5), 0.2, lift(Y.marking), white)
+      addRibbon(marks, offsetLine(r.pts, -(w / 2 - 0.5)), 0.2, lift(Y.marking), white)
+      if (hasMedian) addCurb(median, r.pts, 1.2, lift(Y.median), 0.35, divider)
+      else if (twoWay) addDashes(marks, r.pts, cum, 0, 3, 5, 0.18, lift(Y.marking), yellow)
       const half = r.oneway ? w : w / 2 - (hasMedian ? 0.6 : 0)
       const lw = half / lanesPerDir
       for (let k = 1; k < lanesPerDir; k++) {
         const o = (hasMedian ? 0.6 : 0) + k * lw
-        if (r.oneway) addDashes(marks, r.pts, cum, -w / 2 + k * lw, 3, 6, 0.15, Y.marking, white)
+        if (r.oneway) addDashes(marks, r.pts, cum, -w / 2 + k * lw, 3, 6, 0.15, lift(Y.marking), white)
         else {
-          addDashes(marks, r.pts, cum, o, 3, 6, 0.15, Y.marking, white)
-          addDashes(marks, r.pts, cum, -o, 3, 6, 0.15, Y.marking, white)
+          addDashes(marks, r.pts, cum, o, 3, 6, 0.15, lift(Y.marking), white)
+          addDashes(marks, r.pts, cum, -o, 3, 6, 0.15, lift(Y.marking), white)
         }
       }
-      if (!link && len > 40) footCandidates.push({ pts: r.pts, off: w / 2 + 1.5, sides: r.oneway ? [1] : [1, -1] })
-      majorRoads.push({ id: r.id, name: r.name, type: r.type, oneway: r.oneway, w, pts: r.pts, cum, len, vStart, vCount, lanesPerDir, hasMedian })
-      // avenue trees (neem / gulmohar) along the footpath
-      // a one-way half of a divided road only has a footpath on its left (outer) side
-      if (!link) plantAlong(r.pts, cum, w / 2 + 3, 20, 0.75, r.oneway ? [1] : [1, -1])
+      for (const run of runs) {
+        const rc = cumOf(run)
+        if (!link && rc[rc.length - 1] > 40) footCandidates.push({ pts: run, off: w / 2 + 1.5, sides: r.oneway ? [1] : [1, -1] })
+        // avenue trees (neem / gulmohar) along the footpath
+        // a one-way half of a divided road only has a footpath on its left (outer) side
+        if (!link) plantAlong(run, rc, w / 2 + 3, 20, 0.75, r.oneway ? [1] : [1, -1])
+      }
+      majorRoads.push({ id: r.id, name: r.name, type: r.type, oneway: r.oneway, w, pts: r.pts, cum, len, vStart, vCount, lanesPerDir, hasMedian, h: h || null })
     } else {
-      addRibbon(minor, r.pts, w, Y.minor, r.type === 'service' ? new THREE.Color('#55565a') : new THREE.Color('#4b4d52'))
-      if (r.type === 'residential' || r.type === 'unclassified') plantAlong(r.pts, cum, w / 2 + 2, 28, 0.3)
+      addRibbon(minor, r.pts, w, lift(Y.minor), r.type === 'service' ? new THREE.Color('#55565a') : new THREE.Color('#4b4d52'))
+      if (r.type === 'residential' || r.type === 'unclassified') for (const run of runs) plantAlong(run, cumOf(run), w / 2 + 2, 28, 0.3)
     }
+  }
+
+  // flyover decks, pillars kept off the roads below
+  for (const [pts, w, h, y] of decks) addDeck(deck, pts, w, h, y, (x, z) => groundGrid.onRoad(x, z, 1.2))
+  // nothing grows under a flyover deck
+  for (let i = trees.length - 4; i >= 0; i -= 4) if (elevGrid.onRoad(trees[i], trees[i + 1], 0)) trees.splice(i, 4)
+
+  // railway lines: ballast bed with two steel rails (below road level, so level crossings show the road)
+  const ballast = new THREE.Color('#8b8378'), steel = new THREE.Color('#6d6f73')
+  for (const rail of data.rails || []) {
+    if (rail.pts.length < 2) continue
+    addRibbon(marks, rail.pts, 3.4, 0.4, ballast)
+    for (const o of [0.72, -0.72]) addRibbon(marks, offsetLine(rail.pts, o), 0.12, 0.46, steel)
   }
 
   // People only walk where the footpath is really footpath: sample each side every 2.5 m and keep
@@ -603,6 +857,7 @@ export function buildCity(data) {
     footGeo: makeGeo(foot),
     markGeo: makeGeo(marks),
     medianGeo: makeGeo(median),
+    deckGeo: makeGeo(deck),
     minorGeo: makeGeo(minor),
     buildingTiles: [...bTiles.values()].map((t) => makeGeo(t.B)),
     // per tile: centre x, centre z, radius

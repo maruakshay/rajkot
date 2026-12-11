@@ -134,6 +134,10 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
       <mesh geometry={city.medianGeo} castShadow receiveShadow>
         <meshStandardMaterial vertexColors roughness={0.9} />
       </mesh>
+      {/* flyover decks, parapets and pillars */}
+      <mesh geometry={city.deckGeo} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.85} />
+      </mesh>
       <mesh ref={overlayRef} geometry={city.overlayGeo} visible={showTraffic} renderOrder={2}>
         <meshBasicMaterial vertexColors transparent opacity={0.42} depthWrite={false} polygonOffset polygonOffsetFactor={0} polygonOffsetUnits={-2} toneMapped={false} />
       </mesh>

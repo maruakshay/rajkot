@@ -227,8 +227,11 @@ export default function Vehicles({ roads, traffic }) {
       let dx = (b[0] - a[0]) / seg, dz = (b[1] - a[1]) / seg
       if (S.dir[k] < 0) (dx = -dx), (dz = -dz)
       const lane = S.lane[k] // India drives on the left: offset to the left of travel direction
-      o.position.set(a[0] + (b[0] - a[0]) * f + dz * lane, Y.major + 0.02, a[1] + (b[1] - a[1]) * f - dx * lane)
-      o.rotation.set(0, Math.atan2(dx, dz), 0)
+      // up and over flyovers: height and nose-up/down pitch from the road's height profile
+      const hh = r.h ? r.h[lo] + (r.h[hi] - r.h[lo]) * f : 0
+      const pitch = r.h ? -Math.atan(((r.h[hi] - r.h[lo]) / seg) * S.dir[k]) : 0
+      o.position.set(a[0] + (b[0] - a[0]) * f + dz * lane, Y.major + 0.02 + hh, a[1] + (b[1] - a[1]) * f - dx * lane)
+      o.rotation.set(pitch, Math.atan2(dx, dz), 0, 'YXZ')
       o.updateMatrix()
       meshes.current[S.type[k]].setMatrixAt(S.slot[k], o.matrix)
     }

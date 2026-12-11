@@ -21,6 +21,7 @@ npm run dev
 
 - Vehicles: two-wheelers with riders, auto-rickshaws, cars and city buses, all with head and tail lights. They drive on the left, keep to lanes, follow the car ahead (Intelligent Driver Model) and stop at signals, so jams form real queues.
 - City: buildings with windows, floors and shop fronts, lit windows at night, black rooftop water tanks, avenue and park trees, footpaths, medians, lane markings and dry soil ground.
+- Flyovers: bridges from OSM that cross a road or railway, or are named "flyover", are raised 7 m (14 m for a second level). Their approach roads ramp up to them, and the decks have parapets and pillars that keep clear of the roads below. Vehicles drive up and over them. Railway lines are drawn too.
 - People: walkers on footpaths along main roads and in parks. Crowds grow in the morning and evening.
 - Places of worship: 299 temples (Nagara shikhara, kalash and saffron flag), plus mosques, churches and a gurdwara. Each one sits on its own building, taken from Overture and OSM places. They are floodlit at night.
 - Light: the sun follows the real IST time (or the Day / Sunset / Night presets), with shadows, ambient occlusion, sky reflections, bloom on lights at night, and smog when traffic is heavy.
