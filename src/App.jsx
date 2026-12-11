@@ -12,6 +12,7 @@ export default function App() {
   const [timeMode, setTimeMode] = useState('now')
   const [showTraffic, setShowTraffic] = useState(true)
   const [showTransit, setShowTransit] = useState(true)
+  const [showSatellite, setShowSatellite] = useState(true)
   const [hover, setHover] = useState(null)
   const [activeSight, setActiveSight] = useState(null)
   const [focus, setFocus] = useState(null)
@@ -79,6 +80,7 @@ export default function App() {
               timeMode={timeMode}
               showTraffic={showTraffic}
               showTransit={showTransit}
+              showSatellite={showSatellite}
             />
           </Suspense>
         </Canvas>
@@ -97,6 +99,8 @@ export default function App() {
         setShowTraffic={setShowTraffic}
         showTransit={showTransit}
         setShowTransit={setShowTransit}
+        showSatellite={showSatellite}
+        setShowSatellite={setShowSatellite}
         hover={hover}
         activeSight={activeSight}
         onSelectSight={selectSight}

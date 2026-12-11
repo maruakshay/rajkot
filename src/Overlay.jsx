@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { istNow, hasLiveKey } from './traffic.js'
 import { SIGHTS } from './sights.js'
 import Search from './Search.jsx'
+import { ARCGIS_KEY } from './city/Satellite.jsx'
 
 const MOOD = {
   heavy: { label: 'Heavy traffic', sub: 'Roads jammed, queues at every signal', cls: 'heavy' },
@@ -22,7 +23,7 @@ function Seg({ value, set, options }) {
 }
 
 export default function Overlay(props) {
-  const { city, traffic, override, setOverride, timeMode, setTimeMode, showTraffic, setShowTraffic, showTransit, setShowTransit, hover, activeSight, onSelectSight, searchPin, onSearch } = props
+  const { city, traffic, override, setOverride, timeMode, setTimeMode, showTraffic, setShowTraffic, showTransit, setShowTransit, showSatellite, setShowSatellite, hover, activeSight, onSelectSight, searchPin, onSearch } = props
   const [now, setNow] = useState(istNow())
   const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches
   const [ctlOpen, setCtlOpen] = useState(!narrow)
@@ -74,6 +75,10 @@ export default function Overlay(props) {
         </label>
         <label className="check">
           <input type="checkbox" checked={showTransit} onChange={(e) => setShowTransit(e.target.checked)} /> Show BRTS and bus stops
+        </label>
+        <label className="check" title={ARCGIS_KEY ? '' : 'Add VITE_ARCGIS_KEY to turn on satellite imagery'}>
+          <input type="checkbox" disabled={!ARCGIS_KEY} checked={!!ARCGIS_KEY && showSatellite} onChange={(e) => setShowSatellite(e.target.checked)} /> Satellite ground and roof colours
+          {!ARCGIS_KEY && <> (needs VITE_ARCGIS_KEY)</>}
         </label>
         {showTransit && city?.brts && (
           <div className="legend">
@@ -163,6 +168,7 @@ export default function Overlay(props) {
         {city?.release && <>{city.buildingCount.toLocaleString('en-IN')} buildings · Overture Maps {city.release.slice(0, 10)} · </>}
         Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> contributors
         {traffic?.source === 'tomtom' && <> · Traffic © TomTom</>}
+        {ARCGIS_KEY && showSatellite && <> · Imagery © Esri, Maxar, Earthstar Geographics</>}
       </div>
     </div>
   )

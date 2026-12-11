@@ -11,6 +11,7 @@ import Birds from './Birds.jsx'
 import Pedestrians from './Pedestrians.jsx'
 import Worship from './Worship.jsx'
 import BrtsBuses from './Transit.jsx'
+import Satellite from './Satellite.jsx'
 import Sights, { Pin } from './Sights.jsx'
 import { Trees, SunLight, CameraRig } from './Props.jsx'
 import { useReveal, Buildings, RoofTanks } from './Reveal.jsx'
@@ -35,7 +36,7 @@ function sunFor(hour) {
   return { dir: dir.toArray(), el, night }
 }
 
-export default function Scene({ city, traffic, onHover, activeSight, onSelectSight, focus, searchPin, timeMode, showTraffic, showTransit }) {
+export default function Scene({ city, traffic, onHover, activeSight, onSelectSight, focus, searchPin, timeMode, showTraffic, showTransit, showSatellite }) {
   const hour = useHour(timeMode)
   const sun = useMemo(() => sunFor(hour), [hour])
   const mood = traffic?.mood ?? 'moderate'
@@ -112,6 +113,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
       />
 
       <mesh geometry={ground} material={mats.ground} receiveShadow />
+      <Satellite city={city} enabled={showSatellite} />
       <mesh geometry={city.parkGeo} material={mats.grass} receiveShadow />
       <mesh geometry={city.waterGeo} material={mats.water} receiveShadow />
       <mesh geometry={city.minorGeo} material={mats.minor} receiveShadow />

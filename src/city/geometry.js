@@ -91,7 +91,7 @@ export function toGeometry(o) {
 }
 const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'transitGeo', 'minorGeo', 'waterGeo', 'parkGeo']
 export function transferList(city) {
-  const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer]
+  const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer, ...city.roofInfo.map((a) => a.buffer)]
   for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
   return list
 }
@@ -105,6 +105,7 @@ export function hydrateBase(city) {
   city.tankTile = new Int32Array(0)
   city.worship = new Float32Array(0)
   city.worshipTile = new Int32Array(0)
+  city.roofInfo = []
   city.walkways = []
   city.buildingCount = 0
   city.loading = true
@@ -255,10 +256,13 @@ function addBuilding(B, ring, h, color) {
     tri(B, [a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], h, b[1]], out, color)
     tri(B, [a[0], 0, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], out, color)
   }
-  // flat terrace roof (concrete), slightly greyer
+  // flat terrace roof (concrete), slightly greyer. Returns the roof's vertex range so the
+  // app can recolour it from satellite imagery.
   const roof = color.clone().lerp(ROOF_GREY, 0.55)
+  const start = B.n / 3
   const tris = r.length <= 5 && isConvex(r) ? fan(r.length) : THREE.ShapeUtils.triangulateShape(r.map((p) => new THREE.Vector2(p[0], p[1])), [])
   for (const [i, j, k] of tris) tri(B, [r[i][0], h, r[i][1]], [r[j][0], h, r[j][1]], [r[k][0], h, r[k][1]], UP, roof)
+  return [start, B.n / 3 - start]
 }
 
 function buildingHeight(b, i, area) {
@@ -892,7 +896,7 @@ export function buildCity(data) {
   const tileOf = (x, z) => {
     const k = Math.floor(x / TILE) + ',' + Math.floor(z / TILE)
     let t = bTiles.get(k)
-    if (!t) bTiles.set(k, (t = { idx: bTiles.size, B: buf(), x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }))
+    if (!t) bTiles.set(k, (t = { idx: bTiles.size, B: buf(), roofs: [], x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }))
     return t
   }
   const bTile = new Int32Array(data.buildings.length).fill(-1)
@@ -910,7 +914,13 @@ export function buildCity(data) {
     const T = tileOf(b.pts[0][0], b.pts[0][1])
     bTile[i] = T.idx
     for (const [x, z] of b.pts) (T.x0 = Math.min(T.x0, x)), (T.x1 = Math.max(T.x1, x)), (T.z0 = Math.min(T.z0, z)), (T.z1 = Math.max(T.z1, z))
-    addBuilding(T.B, b.pts, h, tone)
+    const roofRange = addBuilding(T.B, b.pts, h, tone)
+    if (roofRange && roofRange[1]) {
+      // centre and a sampling radius for reading the roof colour off satellite imagery
+      const rr = cleanRing(b.pts)
+      const cx = rr.reduce((a, p) => a + p[0], 0) / rr.length, cz = rr.reduce((a, p) => a + p[1], 0) / rr.length
+      T.roofs.push(cx, cz, Math.sqrt(area0) * 0.22, roofRange[0], roofRange[1])
+    }
     const r = cleanRing(b.pts)
     const area = Math.abs(ringArea(r))
     if (area > 45 && hash01(i * 11) < 0.45) {
@@ -1004,6 +1014,8 @@ export function buildCity(data) {
     // per tile: centre x, centre z, radius
     tileInfo: new Float32Array([...bTiles.values()].flatMap((t) => [(t.x0 + t.x1) / 2, (t.z0 + t.z1) / 2, Math.hypot(t.x1 - t.x0, t.z1 - t.z0) / 2])),
     tankTile: new Int32Array(tankTile),
+    // per building tile: [cx, cz, radius, roofStart, roofCount] per building
+    roofInfo: [...bTiles.values()].map((t) => new Float32Array(t.roofs)),
     worshipTile: new Int32Array(worshipTile),
     waterGeo: makeGeo(water),
     parkGeo: makeGeo(park),

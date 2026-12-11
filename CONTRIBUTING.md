@@ -59,6 +59,7 @@ src/
     Pedestrians.jsx     People on footpaths and in parks
     Worship.jsx         Temple, mosque, church and gurdwara models
     Transit.jsx         BRTS buses
+    Satellite.jsx       Esri imagery tiles and roof colours
     Reveal.jsx          Lazy loading: buildings rise nearest-first; roof tanks
     Props.jsx           Trees, sun light, camera fly-to, depth range
     Sights.jsx, Birds.jsx
