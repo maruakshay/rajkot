@@ -762,7 +762,8 @@ export function buildCity(data) {
 
   for (const [ri, r] of data.roads.entries()) {
     const st = ROAD_STYLE[r.type] || { w: 4 }
-    const w = st.w + (r.lanes > 2 ? (r.lanes - 2) * 1.5 : 0)
+    // measured width (scripts/measure_road_widths.py) or the usual width for the road type
+    const w = r.w || st.w + (r.lanes > 2 ? (r.lanes - 2) * 1.5 : 0)
     const cum = [0]
     for (let i = 1; i < r.pts.length; i++) cum.push(cum[i - 1] + Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]))
     const len = cum[cum.length - 1]

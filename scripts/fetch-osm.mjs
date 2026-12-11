@@ -90,6 +90,8 @@ async function run() {
       // flyovers and bridges: the app raises bridge decks that cross roads or railways
       if (t.bridge && t.bridge !== 'no') road.bridge = 1
       if (t.layer && +t.layer) road.layer = +t.layer
+      // mapped carriageway width in metres (scripts/measure_road_widths.py prefers it)
+      if (t.width && parseFloat(t.width) > 1) road.wTag = parseFloat(t.width)
       out.roads.push(road)
     } else if (t.railway === 'rail') {
       out.rails.push({ pts, bridge: t.bridge && t.bridge !== 'no' ? 1 : 0 })
