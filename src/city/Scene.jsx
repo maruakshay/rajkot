@@ -10,6 +10,7 @@ import Vehicles from './Vehicles.jsx'
 import Birds from './Birds.jsx'
 import Pedestrians from './Pedestrians.jsx'
 import Worship from './Worship.jsx'
+import BrtsBuses from './Transit.jsx'
 import Sights, { Pin } from './Sights.jsx'
 import { Trees, SunLight, CameraRig } from './Props.jsx'
 import { useReveal, Buildings, RoofTanks } from './Reveal.jsx'
@@ -34,7 +35,7 @@ function sunFor(hour) {
   return { dir: dir.toArray(), el, night }
 }
 
-export default function Scene({ city, traffic, onHover, activeSight, onSelectSight, focus, searchPin, timeMode, showTraffic }) {
+export default function Scene({ city, traffic, onHover, activeSight, onSelectSight, focus, searchPin, timeMode, showTraffic, showTransit }) {
   const hour = useHour(timeMode)
   const sun = useMemo(() => sunFor(hour), [hour])
   const mood = traffic?.mood ?? 'moderate'
@@ -134,6 +135,10 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
       <mesh geometry={city.medianGeo} castShadow receiveShadow>
         <meshStandardMaterial vertexColors roughness={0.9} />
       </mesh>
+      {/* BRTS lanes and stations, bus stop shelters */}
+      <mesh geometry={city.transitGeo} visible={showTransit} castShadow receiveShadow>
+        <meshStandardMaterial vertexColors roughness={0.7} />
+      </mesh>
       {/* flyover decks, parapets and pillars */}
       <mesh geometry={city.deckGeo} castShadow receiveShadow>
         <meshStandardMaterial vertexColors roughness={0.85} />
@@ -147,6 +152,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
       <Worship data={city.worship} tile={city.worshipTile} reveal={reveal} />
 
       <Vehicles roads={city.majorRoads} traffic={traffic} />
+      <BrtsBuses brts={city.brts} visible={showTransit} />
       <Pedestrians walkways={city.walkways} hour={hour} traffic={traffic} />
       <Birds visible={mood === 'peaceful' && day > 0.5} />
 

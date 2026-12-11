@@ -11,6 +11,7 @@ export default function App() {
   const [override, setOverride] = useState('live')
   const [timeMode, setTimeMode] = useState('now')
   const [showTraffic, setShowTraffic] = useState(true)
+  const [showTransit, setShowTransit] = useState(true)
   const [hover, setHover] = useState(null)
   const [activeSight, setActiveSight] = useState(null)
   const [focus, setFocus] = useState(null)
@@ -77,6 +78,7 @@ export default function App() {
               searchPin={searchPin}
               timeMode={timeMode}
               showTraffic={showTraffic}
+              showTransit={showTransit}
             />
           </Suspense>
         </Canvas>
@@ -93,6 +95,8 @@ export default function App() {
         setTimeMode={setTimeMode}
         showTraffic={showTraffic}
         setShowTraffic={setShowTraffic}
+        showTransit={showTransit}
+        setShowTransit={setShowTransit}
         hover={hover}
         activeSight={activeSight}
         onSelectSight={selectSight}

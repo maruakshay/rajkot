@@ -49,6 +49,7 @@ src/
   Search.jsx            Local search + TomTom typeahead + Nominatim
   traffic.js            Live TomTom traffic and the IST traffic model
   sights.js             "Best of Rajkot" list
+  transitConfig.js      BRTS route waypoints and stations
   city/
     worker.js           Fetches the data and calls buildCity off the main thread
     geometry.js         Builds roads, footpaths, buildings, trees, places of worship
@@ -57,6 +58,7 @@ src/
     Vehicles.jsx        Traffic simulation (lanes, signals, IDM car-following)
     Pedestrians.jsx     People on footpaths and in parks
     Worship.jsx         Temple, mosque, church and gurdwara models
+    Transit.jsx         BRTS buses
     Reveal.jsx          Lazy loading: buildings rise nearest-first; roof tanks
     Props.jsx           Trees, sun light, camera fly-to, depth range
     Sights.jsx, Birds.jsx
@@ -79,6 +81,10 @@ Add an object to `SIGHTS` in `src/sights.js`:
 ```
 
 Take coordinates from OpenStreetMap: right-click the place, then "Show address". Add `approx: true` if you are not sure of the exact spot.
+
+### Fix the BRTS route or add stations
+
+Edit `src/transitConfig.js`. Each waypoint has a name, `lat` and `lon`. The app traces the route along the roads between waypoints. Add `station: true` for a real BRTS station. Better still, map the stations in OpenStreetMap as `highway=bus_stop` with "BRTS" in the name, then refresh the data.
 
 ### Fix a temple or other place of worship
 

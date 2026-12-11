@@ -22,7 +22,7 @@ function Seg({ value, set, options }) {
 }
 
 export default function Overlay(props) {
-  const { city, traffic, override, setOverride, timeMode, setTimeMode, showTraffic, setShowTraffic, hover, activeSight, onSelectSight, searchPin, onSearch } = props
+  const { city, traffic, override, setOverride, timeMode, setTimeMode, showTraffic, setShowTraffic, showTransit, setShowTransit, hover, activeSight, onSelectSight, searchPin, onSearch } = props
   const [now, setNow] = useState(istNow())
   const narrow = typeof window !== 'undefined' && window.matchMedia('(max-width: 760px)').matches
   const [ctlOpen, setCtlOpen] = useState(!narrow)
@@ -72,6 +72,14 @@ export default function Overlay(props) {
         <label className="check">
           <input type="checkbox" checked={showTraffic} onChange={(e) => setShowTraffic(e.target.checked)} /> Show traffic colours on roads
         </label>
+        <label className="check">
+          <input type="checkbox" checked={showTransit} onChange={(e) => setShowTransit(e.target.checked)} /> Show BRTS and bus stops
+        </label>
+        {showTransit && city?.brts && (
+          <div className="legend">
+            <span style={{ background: city.brts.colour }} /> {city.brts.name} · {(city.brts.len / 1000).toFixed(1)} km, {city.brts.stations.length} mapped stations
+          </div>
+        )}
         <div className="source">
           {traffic?.source === 'tomtom' ? (
             <>

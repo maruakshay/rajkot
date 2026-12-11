@@ -14,6 +14,10 @@ const query = `
   way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link)$"](${b});
   way["building"](${b});
   way["railway"="rail"](${b});
+  way["highway"~"^(busway|bus_guideway)$"](${b});
+  node["highway"="bus_stop"](${b});
+  node["amenity"="bus_station"](${b});
+  way["amenity"="bus_station"](${b});
   way["natural"="water"](${b});
   way["water"](${b});
   way["waterway"~"^(river|stream|canal)$"](${b});
@@ -36,10 +40,10 @@ const proj = (lat, lon) => [
 ]
 
 const endpoints = [
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
   'https://overpass.private.coffee/api/interpreter',
-  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
 ]
 
 async function run() {
@@ -61,9 +65,20 @@ async function run() {
   }
   if (!json) throw new Error('All Overpass endpoints failed')
 
-  const out = { center: CENTER, bbox: BBOX, roads: [], rails: [], buildings: [], water: [], rivers: [], parks: [], places: [] }
+  const out = { center: CENTER, bbox: BBOX, roads: [], rails: [], buildings: [], water: [], rivers: [], parks: [], places: [], transit: { stops: [], guideways: [] } }
   for (const el of json.elements) {
     const t = el.tags || {}
+    // public transport: BRTS / city bus stops and bus stations
+    const stopKind = t.highway === 'bus_stop' ? (/BRTS/i.test(t.name || '') ? 'brts' : 'bus') : t.amenity === 'bus_station' ? 'station' : null
+    if (stopKind) {
+      const p = el.type === 'node' ? proj(el.lat, el.lon) : el.geometry ? (() => { const q = el.geometry.map((g) => proj(g.lat, g.lon)); return q.reduce((a, v) => [a[0] + v[0] / q.length, a[1] + v[1] / q.length], [0, 0]).map((v) => +v.toFixed(1)) })() : null
+      if (p) out.transit.stops.push({ name: t['name:en'] || t.name || null, kind: /BRTS/i.test(t.name || '') ? 'brts' : stopKind, p })
+      if (el.type === 'node') continue
+    }
+    if (t.highway === 'busway' || t.highway === 'bus_guideway') {
+      if (el.geometry) out.transit.guideways.push(el.geometry.map((g) => proj(g.lat, g.lon)))
+      continue
+    }
     if (el.type === 'node') {
       out.places.push({ name: t['name:en'] || t.name, kind: t.amenity || t.tourism || t.railway, p: proj(el.lat, el.lon) })
       continue
@@ -96,6 +111,6 @@ async function run() {
   }
   mkdirSync('public/data', { recursive: true })
   writeFileSync('public/data/rajkot.json', JSON.stringify(out))
-  console.log(`roads ${out.roads.length} (${out.roads.filter((r) => r.bridge).length} bridges), rails ${out.rails.length}, buildings ${out.buildings.length}, water ${out.water.length}, rivers ${out.rivers.length}, parks ${out.parks.length}, places ${out.places.length}`)
+  console.log(`stops ${out.transit.stops.length}, guideways ${out.transit.guideways.length}, roads ${out.roads.length} (${out.roads.filter((r) => r.bridge).length} bridges), rails ${out.rails.length}, buildings ${out.buildings.length}, water ${out.water.length}, rivers ${out.rivers.length}, parks ${out.parks.length}, places ${out.places.length}`)
 }
 run()

@@ -3,6 +3,7 @@
 //   2. 'full': all buildings, temples, trees and people once the Overture file arrives.
 // Typed arrays are transferred back without copying.
 import { buildCity, transferList } from './geometry.js'
+import { BRTS } from '../transitConfig.js'
 
 self.onmessage = async ({ data: { base } }) => {
   try {
@@ -12,6 +13,7 @@ self.onmessage = async ({ data: { base } }) => {
     const ovP = fetch(`${base}data/overture.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
 
     const osm = await osmP
+    osm.brts = BRTS
     let t0 = performance.now()
     const roads = buildCity({ ...osm, buildings: [], businesses: [] })
     roads.buildMs = Math.round(performance.now() - t0)

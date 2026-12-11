@@ -89,7 +89,7 @@ export function toGeometry(o) {
   g.computeBoundingSphere()
   return g
 }
-const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'minorGeo', 'waterGeo', 'parkGeo']
+const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'transitGeo', 'minorGeo', 'waterGeo', 'parkGeo']
 export function transferList(city) {
   const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer]
   for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
@@ -562,6 +562,87 @@ function groundRuns(pts, h) {
 }
 const cumOf = (pts) => pts.reduce((a, p, i) => (a.push(i ? a[i - 1] + Math.hypot(p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]) : 0), a), [])
 
+// ---------- public transport
+// Trace a bus route along the major-road graph through waypoints (Dijkstra), preferring
+// roads whose name matches `prefer` and avoiding raised flyover decks.
+function traceRoute(roads, waypoints, prefer) {
+  const key = (p) => p[0] + ',' + p[1]
+  const id = new Map(), P = [], Hh = [], adj = []
+  const vid = (p, h) => {
+    const k = key(p)
+    let i = id.get(k)
+    if (i === undefined) id.set(k, (i = P.length)), P.push(p), Hh.push(h), adj.push([])
+    return i
+  }
+  for (const r of roads) {
+    const mult = (prefer.test(r.name || '') ? 0.5 : 1) * (r.h && Math.max(...r.h) > 2 ? 6 : 1)
+    for (let i = 1; i < r.pts.length; i++) {
+      const a = vid(r.pts[i - 1], r.h ? r.h[i - 1] : 0), b = vid(r.pts[i], r.h ? r.h[i] : 0)
+      const w = Math.hypot(r.pts[i][0] - r.pts[i - 1][0], r.pts[i][1] - r.pts[i - 1][1]) * mult
+      adj[a].push(b, w)
+      adj[b].push(a, w)
+    }
+  }
+  const nearest = ([x, z]) => {
+    let best = -1, bd = Infinity
+    for (let i = 0; i < P.length; i++) {
+      if (Hh[i] > 0.3) continue
+      const d = (P[i][0] - x) ** 2 + (P[i][1] - z) ** 2
+      if (d < bd) (bd = d), (best = i)
+    }
+    return best
+  }
+  const path = (from, to) => {
+    const dist = new Float64Array(P.length).fill(Infinity), prev = new Int32Array(P.length).fill(-1)
+    const heap = [[0, from]]
+    dist[from] = 0
+    const push = (e) => {
+      heap.push(e)
+      let i = heap.length - 1
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (heap[p][0] <= heap[i][0]) break
+        ;[heap[p], heap[i]] = [heap[i], heap[p]]
+        i = p
+      }
+    }
+    const pop = () => {
+      const top = heap[0], last = heap.pop()
+      if (heap.length) {
+        heap[0] = last
+        let i = 0
+        for (;;) {
+          const l = 2 * i + 1, r = l + 1
+          let m = i
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r
+          if (m === i) break
+          ;[heap[m], heap[i]] = [heap[i], heap[m]]
+          i = m
+        }
+      }
+      return top
+    }
+    while (heap.length) {
+      const [d, u] = pop()
+      if (u === to) break
+      if (d > dist[u]) continue
+      const e = adj[u]
+      for (let j = 0; j < e.length; j += 2) {
+        const nd = d + e[j + 1]
+        if (nd < dist[e[j]]) (dist[e[j]] = nd), (prev[e[j]] = u), push([nd, e[j]])
+      }
+    }
+    const out = []
+    for (let u = to; u !== -1; u = prev[u]) out.push(u)
+    return out.reverse()
+  }
+  const ids = waypoints.map(nearest)
+  const seq = [ids[0]]
+  for (let i = 1; i < ids.length; i++) seq.push(...path(ids[i - 1], ids[i]).slice(1))
+  return { pts: seq.map((i) => P[i]), h: seq.map((i) => Hh[i]), stopVertex: ids }
+}
+
 function makeBlocker(buildings, cell = 40) {
   const grid = new Map()
   buildings.forEach((b, i) => {
@@ -675,6 +756,63 @@ export function buildCity(data) {
     if (rail.pts.length < 2) continue
     addRibbon(marks, rail.pts, 3.4, 0.4, ballast)
     for (const o of [0.72, -0.72]) addRibbon(marks, offsetLine(rail.pts, o), 0.12, 0.46, steel)
+  }
+
+  // ---------- BRTS corridor and bus stops
+  const transit = buf()
+  let brts = null
+  if (data.brts && majorRoads.length) {
+    const wp = data.brts.waypoints.map((w) => fromLatLon(data.center, w.lat, w.lon))
+    const route = traceRoute(majorRoads, wp, /ring/i)
+    if (route.pts.length > 1) {
+      const pts = resample(route.pts, 4)
+      const cum = cumOf(pts)
+      // height along the route (it may climb a railway overbridge)
+      const rc = cumOf(route.pts)
+      const hs = cum.map((d) => {
+        let i = 1
+        while (i < rc.length - 1 && rc[i] < d) i++
+        const f = (d - rc[i - 1]) / (rc[i] - rc[i - 1] || 1)
+        return route.h[i - 1] + (route.h[i] - route.h[i - 1]) * Math.min(1, Math.max(0, f))
+      })
+      const red = new THREE.Color(data.brts.colour), glass = new THREE.Color('#7fb3d5'), concrete = new THREE.Color('#d6d0c4')
+      for (const o of [3.2, -3.2]) addRibbon(transit, offsetLine(pts, o), 3.2, hs.map((h) => h + Y.marking - 0.012), red) // red bus lanes
+      const stations = []
+      data.brts.waypoints.forEach((w, i) => {
+        if (!w.station) return
+        // distance along the route of the waypoint's nearest vertex
+        const p = wp[i]
+        let bi = 0, bd = Infinity
+        for (let k = 0; k < pts.length; k++) {
+          const d = (pts[k][0] - p[0]) ** 2 + (pts[k][1] - p[1]) ** 2
+          if (d < bd) (bd = d), (bi = k)
+        }
+        stations.push({ name: w.name, s: cum[bi] })
+        // median station: raised platform with a blue glass canopy, between the two bus lanes
+        const a = pts[Math.max(0, bi - 3)], b = pts[Math.min(pts.length - 1, bi + 3)]
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+        const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L
+        const [x, z] = pts[bi]
+        const y = hs[bi] + Y.major
+        addBox(transit, x, z, ux, uz, 11, 1.5, hs[bi], y + 0.9, concrete)
+        for (const t of [-9, -3, 3, 9]) addBox(transit, x + ux * t, z + uz * t, 0.12, 0.12, y + 0.9, y + 3.4, concrete)
+        addBox(transit, x, z, ux, uz, 11.5, 1.9, y + 3.4, y + 3.6, glass)
+      })
+      brts = { name: data.brts.name, colour: data.brts.colour, pts: new Float32Array(pts.flat()), h: new Float32Array(hs), cum: new Float32Array(cum), len: cum[cum.length - 1], stations }
+    }
+  }
+  // city bus stops: small shelters; bus stations: big canopies
+  const stopRoof = new THREE.Color('#e67e22'), post = new THREE.Color('#5d6d7e')
+  for (const st of data.transit?.stops || []) {
+    if (st.kind === 'brts') continue // drawn as median stations above
+    const [x, z] = st.p
+    if (st.kind === 'station') {
+      addBox(transit, x, z, 1, 0, 14, 7, 5.5, 5.9, stopRoof)
+      for (const [a, c] of [[-12, -5], [12, -5], [-12, 5], [12, 5]]) addBox(transit, x + a, z + c, 0.25, 0.25, 0, 5.5, post)
+    } else {
+      addBox(transit, x, z, 1, 0, 2.2, 0.9, 2.5, 2.65, stopRoof)
+      for (const a of [-1.9, 1.9]) addBox(transit, x + a, z - 0.6, 0.06, 0.06, 0, 2.5, post)
+    }
   }
 
   // People only walk where the footpath is really footpath: sample each side every 2.5 m and keep
@@ -837,6 +975,7 @@ export function buildCity(data) {
   const searchIndex = [
     ...[...roadIdx.entries()].map(([name, v]) => ({ name, kind: 'Road', p: v.p })),
     ...data.places.filter((p) => p.name).map((p) => ({ name: p.name, kind: p.kind ? p.kind.replace('_', ' ') : 'Place', p: p.p })),
+    ...(data.transit?.stops || []).filter((p) => p.name).map((p) => ({ name: p.name, kind: p.kind === 'brts' ? 'BRTS station' : p.kind === 'station' ? 'Bus station' : 'Bus stop', p: p.p })),
     ...(data.businesses || []).map((p) => ({ name: p.name, kind: p.cat, addr: p.addr, p: p.p })),
   ]
   for (const it of searchIndex) it.hay = (it.name + ' ' + (it.addr || '') + ' ' + (it.kind || '')).toLowerCase()
@@ -858,6 +997,8 @@ export function buildCity(data) {
     markGeo: makeGeo(marks),
     medianGeo: makeGeo(median),
     deckGeo: makeGeo(deck),
+    transitGeo: makeGeo(transit),
+    brts,
     minorGeo: makeGeo(minor),
     buildingTiles: [...bTiles.values()].map((t) => makeGeo(t.B)),
     // per tile: centre x, centre z, radius
