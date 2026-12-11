@@ -38,42 +38,141 @@ function patch(mat, key, { frag = {}, vertexExtra = '', vertexHead = '', fragHea
   return mat
 }
 
-// Buildings: windows on walls, darker shop-front ground floor, lit windows at night.
+// Satellite roof texture: a top-down render of the imagery around the camera (Satellite.jsx).
+// uSatRect = (x0, z1, size, on): u = (x - x0) / size, v = (z1 - z) / size.
+const blank = new THREE.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1)
+blank.needsUpdate = true
+U.uSat = { value: blank }
+U.uSatRect = { value: new THREE.Vector4(0, 0, 1, 0) }
+
+// Buildings, drawn from per-vertex facade data aB = (u along wall, wall length, height H,
+// style + random): floors of 3.2 m, windows centred in bays that fit each wall, balconies in
+// some bay columns, AC units, shop shutters and signboards at street level, a parapet band,
+// rain streaks and dirt. Styles: 0 apartments, 1 commercial glazing, 2 old house.
+// Roofs show the satellite photo when it is loaded.
 export function buildingMaterial() {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0.0 })
-  return patch(m, 'building', {
+  const inner = patch(m, 'building2', {
+    vertexHead: 'attribute vec4 aB;\nvarying vec4 vB;',
+    vertexExtra: 'vB = aB;',
+    fragHead: 'varying vec4 vB;\nuniform sampler2D uSat;\nuniform vec4 uSatRect;',
     frag: {
       color_fragment: /* glsl */ `
         float isWall = 1.0 - step(0.5, abs(vWN.y));
-        vec2 tng = normalize(vec2(-vWN.z, vWN.x) + 1e-5);
-        float uu = dot(vWPos.xz, tng);
-        float fl = vWPos.y / 3.2;
-        vec2 cell = vec2(floor(uu / 3.4), floor(fl));
-        vec2 ff = vec2(fract(uu / 3.4), fract(fl));
+        float isRoof = step(0.5, vWN.y);
+        float H = vB.z, L = vB.y, u = vB.x;
+        float style = floor(vB.w), brnd = fract(vB.w);
+        float y = vWPos.y;
         float camD = length(vWPos - cameraPosition);
         float fade = 1.0 - smoothstep(700.0, 2400.0, camD);
-        float bWin = step(0.24, ff.x) * step(ff.x, 0.76) * step(0.32, ff.y) * step(ff.y, 0.82) * step(1.0, cell.y) * isWall;
-        float rnd = hash12(cell + vec2(floor(vWN.x * 7.0), floor(vWN.z * 7.0)) * 13.0);
-        float shop = isWall * (1.0 - step(1.0, fl)) * step(0.15, fl);
-        // weathering stains + per-floor slab line
-        float slab = isWall * (1.0 - smoothstep(0.0, 0.06, ff.y)) * step(1.0, cell.y);
-        diffuseColor.rgb *= 1.0 - 0.18 * slab * fade;
-        diffuseColor.rgb *= 0.9 + 0.1 * vnoise(vWPos.xy * 0.35 + vWPos.zy * 0.35);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.45, shop * 0.7 * fade);
-        vec3 glass = pow(mix(vec3(0.16, 0.2, 0.25), vec3(0.38, 0.46, 0.55), rnd * 0.6), vec3(2.2));
-        bWin *= fade;
-        diffuseColor.rgb = mix(diffuseColor.rgb, glass, bWin);
-        float bLit = step(0.5, rnd) * bWin;
+        float FH = 3.2;
+        float fl = y / FH, floorI = floor(fl), fy = fract(fl);
+        float nFloors = floor((H - 0.9 + 0.05) / FH);
+        float nb = max(1.0, floor(L / 3.3));
+        float bx = u / max(L / nb, 0.01), bi = floor(bx), fx = fract(bx);
+        float wallOK = isWall * step(2.4, L);
+        float upper = wallOK * step(1.0, floorI) * step(floorI, nFloors - 1.0);
+        float ground = wallOK * (1.0 - step(1.0, floorI));
+        float para = isWall * step(H - 0.9, y) * step(y, H + 0.01);
+        float rnd = hash12(vec2(bi, floorI) + brnd * 97.0);
+        float colR = hash12(vec2(bi, 3.0) + brnd * 31.0); // same for the whole bay column
+        vec3 base = diffuseColor.rgb;
+
+        // weathering: rain streaks from the top, dirt near the ground, older buildings darker
+        float age = 0.4 + 0.6 * fract(brnd * 7.13);
+        float streak = smoothstep(0.45, 0.95, vnoise(vec2(u * 0.9 + brnd * 50.0, y * 0.05)));
+        float fromTop = 1.0 - smoothstep(0.0, 3.0 + 9.0 * brnd, H - y);
+        float dirt = isWall * age * (0.22 * streak * (0.4 + fromTop) + 0.2 * (1.0 - smoothstep(0.0, 0.9, y)));
+        base *= 1.0 - dirt;
+        base *= 0.93 + 0.12 * vnoise(vec2(u, y) * 0.6 + brnd * 9.0);
+
+        // floor slab lines
+        float slab = upper * (1.0 - smoothstep(0.0, 0.07, fy));
+        base *= 1.0 - 0.16 * slab * fade;
+
+        vec3 glass = pow(mix(vec3(0.15, 0.19, 0.23), vec3(0.42, 0.5, 0.58), rnd * 0.7), vec3(2.2));
+        float win = 0.0;
+        float bal = 0.0;
+        if (style < 0.5) {
+          // apartments: punched windows, balconies in some bay columns, AC units
+          bal = upper * step(0.55, colR) * step(3.0, L);
+          float w = step(0.22, fx) * step(fx, 0.78) * step(0.3, fy) * step(fy, 0.86);
+          float door = step(0.3, fx) * step(fx, 0.7) * step(0.08, fy) * step(fy, 0.86);
+          win = upper * mix(w, door, bal);
+          // balcony: lit slab edge, railing with bars, deep shadow behind
+          float edge = bal * step(fy, 0.07);
+          float rail = bal * step(0.07, fy) * step(fy, 0.38) * step(0.04, fx) * step(fx, 0.96);
+          float bars = step(0.55, fract(u * 5.0));
+          base = mix(base, base * 1.18, edge * fade);
+          base = mix(base, mix(base * 0.42, vec3(0.05), bars * 0.6), rail * fade);
+          float ac = upper * (1.0 - bal) * step(rnd, 0.22) * step(0.81, fx) * step(fx, 0.97) * step(0.32, fy) * step(fy, 0.52);
+          base = mix(base, vec3(0.62, 0.62, 0.6), ac * fade);
+          // window grille and sill
+          float sill = upper * (1.0 - bal) * step(0.2, fx) * step(fx, 0.8) * step(0.26, fy) * step(fy, 0.3);
+          base = mix(base, base * 1.2, sill * fade);
+          glass *= 1.0 - 0.6 * step(abs(fx - 0.5), 0.012) - 0.4 * step(abs(fy - 0.58), 0.01);
+          glass *= mix(1.0, 0.45, bal);
+        } else if (style < 1.5) {
+          // commercial: continuous glazing bands with thin mullions
+          win = upper * step(0.25, fy) * step(fy, 0.92) * step(0.02, fx) * step(fx, 0.98);
+          glass = pow(mix(vec3(0.16, 0.26, 0.3), vec3(0.4, 0.55, 0.62), colR), vec3(2.2));
+          glass *= 1.0 - 0.5 * step(fract(u / 1.5), 0.04);
+        } else {
+          // old house: few windows with wooden shutters, painted plinth
+          float w = step(0.32, fx) * step(fx, 0.68) * step(0.32, fy) * step(fy, 0.8) * step(0.3, rnd);
+          win = upper * w;
+          float shutter = upper * w * (step(fx, 0.37) + step(0.63, fx));
+          glass = mix(glass, pow(vec3(0.33, 0.22, 0.13), vec3(2.2)), shutter);
+          float plinth = isWall * (1.0 - step(0.6, y));
+          base = mix(base, base * 0.7, plinth);
+        }
+
+        // street level: rolling shutters and shop signs (apartments and commercial), doors (houses)
+        float shopBldg = step(style, 1.5) * step(0.3, brnd);
+        float shopBay = ground * shopBldg * step(0.06, fx) * step(fx, 0.94);
+        float shutterA = shopBay * step(0.2, y) * step(y, 2.55);
+        float open = step(rnd, 0.45);
+        vec3 shutterC = vec3(0.5, 0.51, 0.53) * (0.82 + 0.18 * step(0.5, fract(y * 7.0)));
+        vec3 shopIn = pow(vec3(0.22, 0.18, 0.14), vec3(2.2));
+        base = mix(base, mix(shutterC, shopIn, open), shutterA * fade);
+        float sign = shopBay * step(2.6, y) * step(y, 3.1);
+        vec3 signC = pow(0.5 + 0.5 * cos(6.2831 * (colR + vec3(0.0, 0.33, 0.67))), vec3(2.2));
+        base = mix(base, signC, sign * fade);
+        float hdoor = ground * (1.0 - shopBldg) * step(bi, 0.5) * step(0.35, fx) * step(fx, 0.65) * step(y, 2.2);
+        base = mix(base, pow(vec3(0.3, 0.2, 0.12), vec3(2.2)), hdoor * fade);
+
+        // parapet band with a lighter coping
+        base = mix(base, diffuseColor.rgb * 1.08, para * 0.8);
+        base = mix(base, diffuseColor.rgb * 1.25, isWall * step(H - 0.12, y) * step(y, H + 0.01));
+
+        win *= fade;
+        diffuseColor.rgb = mix(base, glass, win);
+        float bLit = step(0.5, rnd) * win;
+        float shopLit = shutterA * open + sign;
+
+        // terrace: concrete stains, or the satellite photo
+        vec2 st = vec2(vWPos.x - uSatRect.x, uSatRect.y - vWPos.z) / uSatRect.z;
+        vec4 sat = texture2D(uSat, st);
+        float inR = uSatRect.w * step(0.0, st.x) * step(st.x, 1.0) * step(0.0, st.y) * step(st.y, 1.0) * sat.a;
+        vec3 terrace = diffuseColor.rgb * (0.82 + 0.25 * fbm(vWPos.xz * 0.4));
+        diffuseColor.rgb = mix(diffuseColor.rgb, mix(terrace, sat.rgb, inR), isRoof);
       `,
-      roughnessmap_fragment: 'roughnessFactor = mix(roughnessFactor, 0.12, bWin);',
-      metalnessmap_fragment: 'metalnessFactor = mix(metalnessFactor, 0.6, bWin);',
+      roughnessmap_fragment: 'roughnessFactor = mix(roughnessFactor, 0.12, win);',
+      metalnessmap_fragment: 'metalnessFactor = mix(metalnessFactor, 0.6, win);',
       emissivemap_fragment: /* glsl */ `
         vec3 warm = mix(vec3(1.0, 0.72, 0.38), vec3(0.75, 0.85, 1.0), step(0.82, rnd));
         totalEmissiveRadiance += uNight * (bLit * warm * 2.2 + isWall * (1.0 - fade) * vec3(0.35, 0.25, 0.14));
-        totalEmissiveRadiance += uNight * shop * fade * vec3(1.0, 0.8, 0.5) * step(0.3, rnd) * 1.4;
+        totalEmissiveRadiance += uNight * fade * shopLit * mix(vec3(1.0, 0.8, 0.5), signC * 3.0, sign) * 1.4;
       `,
     },
   })
+  const prev = inner.onBeforeCompile
+  inner.onBeforeCompile = (sh) => {
+    prev(sh)
+    sh.uniforms.uSat = U.uSat
+    sh.uniforms.uSatRect = U.uSatRect
+  }
+  return inner
 }
 
 // Ground: dry Saurashtra soil with patches of scrub.

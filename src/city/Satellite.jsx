@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react'
-import { useFrame } from '@react-three/fiber'
+import { useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import { fromLatLon, toLatLon } from './geometry.js'
+import { U } from './materials.js'
 
 // Satellite imagery (Esri World Imagery) on the ground, plus roof colours read from it.
 //  - A low-detail layer (zoom 14) covers the whole model area.
 //  - A detail layer around the camera target picks its zoom from the camera distance
 //    (up to zoom 18, about 0.5 m per pixel) and loads lazily; old tiles are evicted.
-//  - When a zoom 16+ tile arrives, every building whose centre lies on it takes its roof
+//  - Roofs: the imagery around the camera is rendered top-down into a texture (RT_SIZE²) that
+//    the building shader drapes over every terrace, so roofs show the real photo.
+//  - Further out, when a zoom 16+ tile arrives, every building whose centre lies on it takes its roof
 //    colour from the photo (median of five 3x3 samples), so roofs match what is really there.
 // Needs VITE_ARCGIS_KEY (ArcGIS Location Platform API key). Imagery is displayed live and
 // never stored, as Esri's terms require.
@@ -15,6 +18,8 @@ export const ARCGIS_KEY = import.meta.env.VITE_ARCGIS_KEY
 const URL_T = (z, x, y) => `https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}?token=${ARCGIS_KEY}`
 const MAX_TILES = 320
 const BASE_Z = 14
+const RT_SIZE = 2048
+const SAT_LAYER = 5
 
 // Web Mercator tile maths
 const lon2x = (lon, z) => ((lon + 180) / 360) * 2 ** z
@@ -32,7 +37,24 @@ function zoomFor(dist) {
 
 export default function Satellite({ city, enabled }) {
   const group = useRef()
-  const S = useMemo(() => ({ tiles: new Map(), last: -1, want: new Set() }), [])
+  const gl = useThree((st) => st.gl)
+  const scene = useThree((st) => st.scene)
+  const S = useMemo(() => ({ tiles: new Map(), last: -1, dirty: true, rect: [0, 0, 0] }), [])
+  const rt = useMemo(() => {
+    const t = new THREE.WebGLRenderTarget(RT_SIZE, RT_SIZE, { colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter })
+    t.texture.anisotropy = 8
+    return t
+  }, [])
+  const topCam = useMemo(() => {
+    const c = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 3000)
+    c.up.set(0, 0, -1) // image up = north = -z
+    c.layers.set(SAT_LAYER)
+    return c
+  }, [])
+  useEffect(() => () => {
+    rt.dispose()
+    U.uSatRect.value.w = 0
+  }, [rt])
   const loader = useMemo(() => {
     const l = new THREE.TextureLoader()
     l.setCrossOrigin('anonymous')
@@ -76,6 +98,7 @@ export default function Satellite({ city, enabled }) {
     mat.polygonOffsetFactor = 0
     mat.polygonOffsetUnits = -1 - (z - BASE_Z)
     const m = new THREE.Mesh(g, mat)
+    m.layers.enable(SAT_LAYER)
     m.receiveShadow = true
     m.renderOrder = -1
     return m
@@ -155,7 +178,8 @@ export default function Satellite({ city, enabled }) {
       tex.anisotropy = 8
       mesh.material.map = tex
       mesh.material.needsUpdate = true
-      t.fade = 0
+      t.flat = new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: mesh.material.polygonOffsetUnits })
+      S.dirty = true
       sampleRoofs(z, x, y, tex.image)
     })
     return t
@@ -164,7 +188,10 @@ export default function Satellite({ city, enabled }) {
   useFrame(({ camera, controls, clock }, dt) => {
     if (!group.current) return
     group.current.visible = !!enabled && !!ARCGIS_KEY
-    if (!group.current.visible) return
+    if (!group.current.visible) {
+      U.uSatRect.value.w = 0
+      return
+    }
     const now = clock.elapsedTime
     // fade tiles in as they load
     for (const t of S.tiles.values()) {
@@ -211,7 +238,43 @@ export default function Satellite({ city, enabled }) {
       t.mesh.geometry.dispose()
       t.mesh.material.map?.dispose()
       t.mesh.material.dispose()
+      t.flat?.dispose()
       S.tiles.delete(key)
+    }
+
+    // roof texture: re-render the imagery top-down when tiles arrived or the view moved
+    const size = THREE.MathUtils.clamp(dist * 1.6, 500, 6000)
+    const [px, pz, ps] = S.rect
+    if (S.dirty || Math.hypot(target.x - px, target.z - pz) > size * 0.15 || Math.abs(size - ps) > ps * 0.3) {
+      S.dirty = false
+      S.rect = [target.x, target.z, size]
+      topCam.left = -size / 2
+      topCam.right = size / 2
+      topCam.top = size / 2
+      topCam.bottom = -size / 2
+      topCam.position.set(target.x, 1500, target.z)
+      topCam.lookAt(target.x, 0, target.z)
+      topCam.updateProjectionMatrix()
+      const swapped = []
+      for (const t of S.tiles.values()) if (t.flat) swapped.push([t.mesh, t.mesh.material]), (t.mesh.material = t.flat)
+      const { background, fog } = scene
+      const prevTarget = gl.getRenderTarget(), autoShadow = gl.shadowMap.autoUpdate
+      scene.background = null
+      scene.fog = null
+      gl.shadowMap.autoUpdate = false
+      gl.setRenderTarget(rt)
+      const clearCol = gl.getClearColor(new THREE.Color()), clearA = gl.getClearAlpha()
+      gl.setClearColor(0x000000, 0)
+      gl.clear()
+      gl.render(scene, topCam)
+      gl.setClearColor(clearCol, clearA)
+      gl.setRenderTarget(prevTarget)
+      gl.shadowMap.autoUpdate = autoShadow
+      scene.background = background
+      scene.fog = fog
+      for (const [mesh, mat] of swapped) mesh.material = mat
+      U.uSat.value = rt.texture
+      U.uSatRect.value.set(target.x - size / 2, target.z + size / 2, size, 1)
     }
   })
 

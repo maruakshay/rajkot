@@ -44,6 +44,7 @@ class Buf {
     this.pos = new Float32Array(cap)
     this.nrm = new Float32Array(cap)
     this.col = new Float32Array(cap)
+    this.ext = null // optional 4 floats per vertex (building facade data)
     this.n = 0
     this.hasCol = false
   }
@@ -56,6 +57,16 @@ class Buf {
       a.set(this[key])
       this[key] = a
     }
+  }
+  // set facade data for the last triangle: f(x, z) -> [u, wallLen, H, style]
+  extLast(f) {
+    const need = ((this.pos.length / 3) | 0) * 4
+    if (!this.ext || this.ext.length < need) {
+      const a = new Float32Array(need)
+      if (this.ext) a.set(this.ext)
+      this.ext = a
+    }
+    for (let v = this.n / 3 - 3; v < this.n / 3; v++) this.ext.set(f(this.pos[v * 3], this.pos[v * 3 + 2]), v * 4)
   }
 }
 const buf = () => new Buf()
@@ -79,20 +90,21 @@ function tri(B, a, b, c, want, color) {
 }
 // Plain typed arrays so the result can be transferred out of a Web Worker
 function makeGeo(B) {
-  return { pos: B.pos.slice(0, B.n), nrm: B.nrm.slice(0, B.n), col: B.hasCol ? B.col.slice(0, B.n) : null }
+  return { pos: B.pos.slice(0, B.n), nrm: B.nrm.slice(0, B.n), col: B.hasCol ? B.col.slice(0, B.n) : null, ext: B.ext ? B.ext.slice(0, (B.n / 3) * 4) : null }
 }
 export function toGeometry(o) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(o.pos, 3))
   g.setAttribute('normal', new THREE.BufferAttribute(o.nrm, 3))
   if (o.col) g.setAttribute('color', new THREE.BufferAttribute(o.col, 3))
+  if (o.ext) g.setAttribute('aB', new THREE.BufferAttribute(o.ext, 4))
   g.computeBoundingSphere()
   return g
 }
 const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'transitGeo', 'minorGeo', 'waterGeo', 'parkGeo']
 export function transferList(city) {
   const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer, ...city.roofInfo.map((a) => a.buffer)]
-  for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
+  for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col, g.ext]) if (a) list.push(a.buffer)
   return list
 }
 // Roads-only first version of the city: no buildings, trees, temples or people yet.
@@ -243,32 +255,82 @@ function isConvex(r) {
 }
 const fan = (n) => Array.from({ length: n - 2 }, (_, i) => [0, i + 1, i + 2])
 
-function addBuilding(B, ring, h, color) {
+export const PARAPET = 0.9
+// A building: outer walls up to h (the top of the parapet), a terrace roof PARAPET lower,
+// the parapet's inner face, and a stair cabin ("mumty") on bigger roofs. Every vertex
+// carries facade data [u along the wall, wall length, h, style + random] for the shader,
+// which draws floors, windows, balconies, shops and weathering from it.
+// Returns the main roof's vertex range so the app can recolour it from satellite imagery.
+function addBuilding(B, ring, h, color, style, seed) {
   const r = cleanRing(ring)
   if (r.length < 3) return
   const ccw = ringArea(r) > 0
+  const para = Math.min(PARAPET, h * 0.2)
+  const hr = h - para
+  const sv = style + seed * 0.999
+  let longest = 0, ldir = [1, 0]
   for (let i = 0; i < r.length; i++) {
     const a = r[i], b = r[(i + 1) % r.length]
     const dx = b[0] - a[0], dz = b[1] - a[1]
     const len = Math.hypot(dx, dz)
     if (len < 0.01) continue
+    if (len > longest) (longest = len), (ldir = [dx / len, dz / len])
     const out = ccw ? [dz / len, 0, -dx / len] : [-dz / len, 0, dx / len]
+    const inn = [-out[0], 0, -out[2]]
+    const ext = (x, z) => [((x - a[0]) * dx + (z - a[1]) * dz) / len, len, h, sv]
     tri(B, [a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], h, b[1]], out, color)
+    B.extLast(ext)
     tri(B, [a[0], 0, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], out, color)
+    B.extLast(ext)
+    tri(B, [a[0], hr, a[1]], [b[0], hr, b[1]], [b[0], h, b[1]], inn, color)
+    B.extLast(ext)
+    tri(B, [a[0], hr, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], inn, color)
+    B.extLast(ext)
   }
-  // flat terrace roof (concrete), slightly greyer. Returns the roof's vertex range so the
-  // app can recolour it from satellite imagery.
+  const roofExt = () => [0, 0, h, sv]
   const roof = color.clone().lerp(ROOF_GREY, 0.55)
   const start = B.n / 3
   const tris = r.length <= 5 && isConvex(r) ? fan(r.length) : THREE.ShapeUtils.triangulateShape(r.map((p) => new THREE.Vector2(p[0], p[1])), [])
-  for (const [i, j, k] of tris) tri(B, [r[i][0], h, r[i][1]], [r[j][0], h, r[j][1]], [r[k][0], h, r[k][1]], UP, roof)
-  return [start, B.n / 3 - start]
+  for (const [i, j, k] of tris) {
+    tri(B, [r[i][0], hr, r[i][1]], [r[j][0], hr, r[j][1]], [r[k][0], hr, r[k][1]], UP, roof)
+    B.extLast(roofExt)
+  }
+  const range = [start, B.n / 3 - start]
+
+  // stair cabin over the staircase on terraces of 2+ storey buildings
+  const area = Math.abs(ringArea(r))
+  if (area > 70 && h > 7 && seed < 0.6) {
+    const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cz = r.reduce((s, p) => s + p[1], 0) / r.length
+    const [ux, uz] = ldir, vx = -uz, vz = ux
+    const hw = 1.4, hd = 1.7, ch = 2.6
+    const ox = cx + ux * (seed - 0.3) * 4, oz = cz + uz * (seed - 0.3) * 4
+    const C = [[-hw, -hd], [hw, -hd], [hw, hd], [-hw, hd]].map(([a, b]) => [ox + ux * a + vx * b, oz + uz * a + vz * b])
+    if (C.every(([x, z]) => pointInRing(x, z, r))) {
+      const cab = color.clone().lerp(ROOF_GREY, 0.3)
+      const noWin = () => [0, 0, h + 50, sv] // wall length 0: plain wall, no windows
+      for (let i = 0; i < 4; i++) {
+        const a = C[i], b = C[(i + 1) % 4]
+        const mx = (a[0] + b[0]) / 2 - ox, mz = (a[1] + b[1]) / 2 - oz
+        const L = Math.hypot(mx, mz)
+        const out = [mx / L, 0, mz / L]
+        tri(B, [a[0], hr, a[1]], [b[0], hr, b[1]], [b[0], hr + ch, b[1]], out, cab)
+        B.extLast(noWin)
+        tri(B, [a[0], hr, a[1]], [b[0], hr + ch, b[1]], [a[0], hr + ch, a[1]], out, cab)
+        B.extLast(noWin)
+      }
+      for (const [i, j, k] of [[0, 1, 2], [0, 2, 3]]) {
+        tri(B, [C[i][0], hr + ch, C[i][1]], [C[j][0], hr + ch, C[j][1]], [C[k][0], hr + ch, C[k][1]], UP, roof)
+        B.extLast(noWin)
+      }
+    }
+  }
+  return range
 }
 
 function buildingHeight(b, i, area) {
   if (b.h) return b.h
   const r = hash01(i * 7 + 3)
-  const lv = (n) => n * 3.2 + 0.6
+  const lv = (n) => n * 3.2 + PARAPET
   if (!b.kind) {
     // footprint-only buildings (Microsoft / Google): Rajkot pattern of 1-3 storey homes,
     // mid-rise blocks on bigger plots, and tall apartment towers on the largest ones
@@ -798,9 +860,10 @@ export function buildCity(data) {
         const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L
         const [x, z] = pts[bi]
         const y = hs[bi] + Y.major
-        addBox(transit, x, z, ux, uz, 11, 1.5, hs[bi], y + 0.9, concrete)
-        for (const t of [-9, -3, 3, 9]) addBox(transit, x + ux * t, z + uz * t, 0.12, 0.12, y + 0.9, y + 3.4, concrete)
-        addBox(transit, x, z, ux, uz, 11.5, 1.9, y + 3.4, y + 3.6, glass)
+        // addBox takes half lengths
+        addBox(transit, x, z, ux, uz, 11, 1.3, hs[bi], y + 0.9, concrete)
+        for (const t of [-9, -3, 3, 9]) addBox(transit, x + ux * t, z + uz * t, ux, uz, 0.12, 0.12, y + 0.9, y + 3.4, concrete)
+        addBox(transit, x, z, ux, uz, 11.5, 1.6, y + 3.4, y + 3.6, glass)
       })
       brts = { name: data.brts.name, colour: data.brts.colour, pts: new Float32Array(pts.flat()), h: new Float32Array(hs), cum: new Float32Array(cum), len: cum[cum.length - 1], stations }
     }
@@ -812,10 +875,10 @@ export function buildCity(data) {
     const [x, z] = st.p
     if (st.kind === 'station') {
       addBox(transit, x, z, 1, 0, 14, 7, 5.5, 5.9, stopRoof)
-      for (const [a, c] of [[-12, -5], [12, -5], [-12, 5], [12, 5]]) addBox(transit, x + a, z + c, 0.25, 0.25, 0, 5.5, post)
+      for (const [a, c] of [[-12, -5], [12, -5], [-12, 5], [12, 5]]) addBox(transit, x + a, z + c, 1, 0, 0.25, 0.25, 0, 5.5, post)
     } else {
       addBox(transit, x, z, 1, 0, 2.2, 0.9, 2.5, 2.65, stopRoof)
-      for (const a of [-1.9, 1.9]) addBox(transit, x + a, z - 0.6, 0.06, 0.06, 0, 2.5, post)
+      for (const a of [-1.9, 1.9]) addBox(transit, x + a, z - 0.6, 1, 0, 0.06, 0.06, 0, 2.5, post)
     }
   }
 
@@ -908,13 +971,20 @@ export function buildCity(data) {
     const area0 = Math.abs(ringArea(cleanRing(b.pts)))
     if (area0 < 8) return
     const h = buildingHeight(b, i, area0)
-    bH[i] = h
     bA[i] = area0
     const tone = hash01(i * 3 + 1) < 0.12 ? PAINTED[Math.floor(hash01(i * 5) * PAINTED.length)] : BUILDING_TONES[Math.floor(hash01(i) * BUILDING_TONES.length)]
     const T = tileOf(b.pts[0][0], b.pts[0][1])
     bTile[i] = T.idx
     for (const [x, z] of b.pts) (T.x0 = Math.min(T.x0, x)), (T.x1 = Math.max(T.x1, x)), (T.z0 = Math.min(T.z0, z)), (T.z1 = Math.max(T.z1, z))
-    const roofRange = addBuilding(T.B, b.pts, h, tone)
+    // facade style: 0 apartments (windows, balconies), 1 commercial (ribbon glazing), 2 old house
+    const k = b.kind
+    let style = 0
+    if (k === 'commercial' || k === 'office' || k === 'retail' || k === 'industrial' || k === 'hospital') style = 1
+    else if (h < 8.5) style = 2
+    else if (h > 25 && hash01(i * 29 + 5) < 0.3) style = 1
+    const roofRange = addBuilding(T.B, b.pts, h, tone, style, hash01(i * 31 + 7))
+    const hr = h - Math.min(PARAPET, h * 0.2)
+    bH[i] = hr
     if (roofRange && roofRange[1]) {
       // centre and a sampling radius for reading the roof colour off satellite imagery
       const rr = cleanRing(b.pts)
@@ -930,7 +1000,7 @@ export function buildCity(data) {
       for (let k = 0; k < n; k++) {
         const ox = (hash01(i * 19 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
         const oz = (hash01(i * 23 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
-        if (pointInRing(c[0] + ox, c[1] + oz, r)) tanks.push(c[0] + ox, h, c[1] + oz), tankTile.push(T.idx)
+        if (pointInRing(c[0] + ox, c[1] + oz, r)) tanks.push(c[0] + ox, hr, c[1] + oz), tankTile.push(T.idx)
       }
     }
   })
