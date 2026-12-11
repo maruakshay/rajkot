@@ -57,7 +57,8 @@ src/
     Vehicles.jsx        Traffic simulation (lanes, signals, IDM car-following)
     Pedestrians.jsx     People on footpaths and in parks
     Worship.jsx         Temple, mosque, church and gurdwara models
-    Props.jsx           Trees, water tanks, sun light, camera fly-to
+    Reveal.jsx          Lazy loading: buildings rise nearest-first; roof tanks
+    Props.jsx           Trees, sun light, camera fly-to, depth range
     Sights.jsx, Birds.jsx
 ```
 

@@ -1,15 +1,23 @@
-// Builds the whole city off the main thread: download, parse, triangulate, then
-// transfer the typed arrays back without copying.
+// Builds the city off the main thread in two steps (lazy loading):
+//   1. 'base': roads, water and parks from the small OSM file, so the map shows quickly.
+//   2. 'full': all buildings, temples, trees and people once the Overture file arrives.
+// Typed arrays are transferred back without copying.
 import { buildCity, transferList } from './geometry.js'
 
 self.onmessage = async ({ data: { base } }) => {
   try {
     const say = (msg) => self.postMessage({ progress: msg })
     say('Downloading Rajkot map…')
-    const [osm, ov] = await Promise.all([
-      fetch(`${base}data/rajkot.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('Run `npm run fetch-data` first')))),
-      fetch(`${base}data/overture.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-    ])
+    const osmP = fetch(`${base}data/rajkot.json`).then((r) => (r.ok ? r.json() : Promise.reject(new Error('Run `npm run fetch-data` first'))))
+    const ovP = fetch(`${base}data/overture.json`).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+
+    const osm = await osmP
+    let t0 = performance.now()
+    const roads = buildCity({ ...osm, buildings: [], businesses: [] })
+    roads.buildMs = Math.round(performance.now() - t0)
+    self.postMessage({ city: roads, phase: 'base' }, transferList(roads))
+
+    const ov = await ovP
     if (ov) {
       osm.buildings = ov.buildings.map((a) => {
         const pts = []
@@ -19,11 +27,10 @@ self.onmessage = async ({ data: { base } }) => {
       osm.businesses = ov.places
       osm.release = ov.release
     }
-    say(`Building ${osm.buildings.length.toLocaleString('en-IN')} buildings…`)
-    const t0 = performance.now()
+    t0 = performance.now()
     const city = buildCity(osm)
     city.buildMs = Math.round(performance.now() - t0)
-    self.postMessage({ city }, transferList(city))
+    self.postMessage({ city, phase: 'full' }, transferList(city))
   } catch (e) {
     self.postMessage({ error: e.message })
   }

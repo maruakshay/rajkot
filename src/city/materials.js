@@ -110,7 +110,8 @@ export function grassMaterial() {
 
 // Asphalt with subtle wear; warm sodium-lamp glow at night.
 export function asphaltMaterial(base, offset) {
-  const m = new THREE.MeshStandardMaterial({ color: base, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: offset, polygonOffsetUnits: offset })
+  // constant depth offset only: a slope factor pulls roads in front of building walls at low angles
+  const m = new THREE.MeshStandardMaterial({ color: base, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: offset })
   return patch(m, 'asphalt' + offset, {
     frag: {
       color_fragment: /* glsl */ `

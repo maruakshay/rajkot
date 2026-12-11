@@ -11,7 +11,8 @@ import Birds from './Birds.jsx'
 import Pedestrians from './Pedestrians.jsx'
 import Worship from './Worship.jsx'
 import Sights, { Pin } from './Sights.jsx'
-import { Trees, Tanks, SunLight, CameraRig } from './Props.jsx'
+import { Trees, SunLight, CameraRig } from './Props.jsx'
+import { useReveal, Buildings, RoofTanks } from './Reveal.jsx'
 import { istNow } from '../traffic.js'
 
 const PRESET_HOURS = { day: 11, sunset: 18.2, night: 22 }
@@ -39,6 +40,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
   const mood = traffic?.mood ?? 'moderate'
   const overlayRef = useRef()
   const { scene } = useThree()
+  const reveal = useReveal(city)
 
   const mats = useMemo(
     () => ({
@@ -127,20 +129,18 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
         onPointerOut={() => ((lastHover.current = -1), onHover(null))}
       />
       <mesh geometry={city.markGeo} receiveShadow>
-        <meshStandardMaterial vertexColors roughness={0.6} polygonOffset polygonOffsetFactor={-6} polygonOffsetUnits={-6} />
+        <meshStandardMaterial vertexColors roughness={0.6} polygonOffset polygonOffsetFactor={0} polygonOffsetUnits={-2} />
       </mesh>
       <mesh geometry={city.medianGeo} castShadow receiveShadow>
         <meshStandardMaterial vertexColors roughness={0.9} />
       </mesh>
       <mesh ref={overlayRef} geometry={city.overlayGeo} visible={showTraffic} renderOrder={2}>
-        <meshBasicMaterial vertexColors transparent opacity={0.42} depthWrite={false} polygonOffset polygonOffsetFactor={-8} polygonOffsetUnits={-8} toneMapped={false} />
+        <meshBasicMaterial vertexColors transparent opacity={0.42} depthWrite={false} polygonOffset polygonOffsetFactor={0} polygonOffsetUnits={-2} toneMapped={false} />
       </mesh>
-      {city.buildingTiles.map((g, i) => (
-        <mesh key={i} geometry={g} material={mats.building} castShadow receiveShadow />
-      ))}
+      <Buildings tiles={city.buildingTiles} material={mats.building} reveal={reveal} />
       <Trees data={city.trees} />
-      <Tanks data={city.tanks} />
-      <Worship data={city.worship} />
+      <RoofTanks data={city.tanks} tile={city.tankTile} reveal={reveal} />
+      <Worship data={city.worship} tile={city.worshipTile} reveal={reveal} />
 
       <Vehicles roads={city.majorRoads} traffic={traffic} />
       <Pedestrians walkways={city.walkways} hour={hour} traffic={traffic} />

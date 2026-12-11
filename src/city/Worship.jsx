@@ -1,4 +1,5 @@
 import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { U } from './materials.js'
@@ -74,7 +75,7 @@ const MODELS = [
 
 const TINTS = [['#ffffff', '#ffe9c7', '#ffd8b0', '#fff3e3'], ['#ffffff'], ['#ffffff'], ['#ffffff']]
 
-export default function Worship({ data }) {
+export default function Worship({ data, tile, reveal }) {
   const geos = useMemo(() => MODELS.map((m) => mergeGeometries(m())), [])
   const material = useMemo(() => {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.05, side: THREE.DoubleSide, flatShading: true })
@@ -94,25 +95,40 @@ export default function Worship({ data }) {
     return out
   }, [data])
   const refs = useRef([])
-  useLayoutEffect(() => {
+  const seen = useRef(-1)
+  // Each temple sits on its building's roof. While the building is still rising (lazy
+  // loading) the temple stays hidden, then grows in place once the roof is at full height.
+  const place = (all) => {
     const o = new THREE.Object3D(), c = new THREE.Color()
     byType.forEach((list, t) => {
       const mesh = refs.current[t]
       if (!mesh) return
       list.forEach((i, j) => {
-        const s = data[i * 6 + 3]
+        const k = tile?.[i] ?? -1
+        const g = k < 0 ? 1 : reveal ? reveal.grow[k] : 1
+        const a = Math.min(1, Math.max(0, (g - 0.8) / 0.2))
+        const s = data[i * 6 + 3] * Math.max(a, 1e-4)
         o.position.set(data[i * 6], data[i * 6 + 1], data[i * 6 + 2])
         o.rotation.set(0, data[i * 6 + 5], 0)
         o.scale.set(s, s, s)
         o.updateMatrix()
         mesh.setMatrixAt(j, o.matrix)
-        mesh.setColorAt(j, c.set(TINTS[t][i % TINTS[t].length]))
+        if (all) mesh.setColorAt(j, c.set(TINTS[t][i % TINTS[t].length]))
       })
       mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      mesh.computeBoundingSphere()
+      if (all && mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+      if (all) mesh.computeBoundingSphere()
     })
-  }, [byType, data])
+  }
+  useLayoutEffect(() => {
+    place(true)
+    seen.current = reveal?.version ?? 0
+  }, [byType, data]) // eslint-disable-line react-hooks/exhaustive-deps
+  useFrame(() => {
+    if (!reveal || reveal.version === seen.current) return
+    seen.current = reveal.version
+    place(false)
+  })
   return byType.map((list, t) =>
     list.length ? (
       <instancedMesh key={t} ref={(el) => el && (refs.current[t] = el)} args={[geos[t], material, list.length]} castShadow receiveShadow />

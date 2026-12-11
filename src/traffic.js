@@ -131,16 +131,18 @@ function summarise(roads, per) {
 
 export function useTraffic(city, override) {
   const [state, setState] = useState(null)
+  // depends on the road list only: it stays the same when the buildings arrive
+  const roads = city?.majorRoads
+  const center = city?.center
   useEffect(() => {
-    if (!city) return
+    if (!roads) return
     let alive = true
-    const roads = city.majorRoads
     const useLive = TOMTOM_KEY && override === 'live'
     async function tick() {
       let per, source = 'simulated', error = null
       if (useLive) {
         try {
-          per = await fetchLive(roads, city.center)
+          per = await fetchLive(roads, center)
           source = 'tomtom'
         } catch (e) {
           error = e.message
@@ -155,7 +157,7 @@ export function useTraffic(city, override) {
       alive = false
       clearInterval(id)
     }
-  }, [city, override])
+  }, [roads, center, override])
   return state
 }
 

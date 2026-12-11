@@ -17,7 +17,7 @@ export const ROAD_STYLE = {
   service: { w: 3.5 },
 }
 
-export const Y = { park: 0.25, water: 0.3, river: 0.32, minor: 0.5, footpath: 0.62, major: 0.75, marking: 0.8, median: 0.75 }
+export const Y = { park: 0.25, water: 0.3, river: 0.32, minor: 0.5, footpath: 0.62, major: 0.75, overlay: 0.79, marking: 0.83, median: 0.75 }
 
 // deterministic hash -> [0,1)
 export function hash01(n) {
@@ -91,13 +91,38 @@ export function toGeometry(o) {
 }
 const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'minorGeo', 'waterGeo', 'parkGeo']
 export function transferList(city) {
-  const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer]
+  const list = [city.trees.buffer, city.tanks.buffer, city.worship.buffer, city.triToRoad.buffer, city.tileInfo.buffer, city.tankTile.buffer, city.worshipTile.buffer]
   for (const g of [...GEO_KEYS.map((k) => city[k]), ...city.buildingTiles]) for (const a of [g.pos, g.nrm, g.col]) if (a) list.push(a.buffer)
   return list
 }
-export function hydrate(city) {
+// Roads-only first version of the city: no buildings, trees, temples or people yet.
+export function hydrateBase(city) {
   for (const k of GEO_KEYS) city[k] = toGeometry(city[k])
+  city.buildingTiles = []
+  city.tileInfo = new Float32Array(0)
+  city.trees = new Float32Array(0)
+  city.tanks = new Float32Array(0)
+  city.tankTile = new Int32Array(0)
+  city.worship = new Float32Array(0)
+  city.worshipTile = new Int32Array(0)
+  city.walkways = []
+  city.buildingCount = 0
+  city.loading = true
+  return city
+}
+
+// Full city: keep the road meshes and road list from the base version (same data), so the
+// traffic simulation and colours carry on without a reset; add everything else.
+export function hydrateFull(city, base) {
+  if (!base) {
+    for (const k of GEO_KEYS) city[k] = toGeometry(city[k])
+  } else {
+    for (const k of GEO_KEYS) city[k] = base[k]
+    city.majorRoads = base.majorRoads
+    city.triToRoad = base.triToRoad
+  }
   city.buildingTiles = city.buildingTiles.map(toGeometry)
+  city.loading = false
   return city
 }
 
@@ -371,7 +396,7 @@ export function buildCity(data) {
       addRibbon(foot, r.pts, w + 6, Y.footpath, paver)
       addRibbon(major, r.pts, w, Y.major, asphalt)
       const vStart = overlay.n / 3
-      const vCount = addRibbon(overlay, r.pts, w * 0.92, Y.major, new THREE.Color('#888'))
+      const vCount = addRibbon(overlay, r.pts, w * 0.92, Y.overlay, new THREE.Color('#888'))
       // markings
       addRibbon(marks, offsetLine(r.pts, w / 2 - 0.5), 0.2, Y.marking, white)
       addRibbon(marks, offsetLine(r.pts, -(w / 2 - 0.5)), 0.2, Y.marking, white)
@@ -468,15 +493,19 @@ export function buildCity(data) {
     for (let t = r.vStart / 3; t < (r.vStart + r.vCount) / 3; t++) triToRoad[t] = idx
   })
 
-  // ---------- buildings (in 1.5 km tiles so the GPU can skip off-screen ones) + rooftop water tanks
-  const TILE = 1500
-  const bTiles = new Map()
-  const tileBuf = (x, z) => {
+  // ---------- buildings in 600 m tiles: the GPU skips off-screen ones and the app reveals them
+  // nearest-first (lazy loading). Rooftop water tanks and temples remember their tile.
+  const TILE = 600
+  const bTiles = new Map() // key -> { idx, B, x0, x1, z0, z1 }
+  const tileOf = (x, z) => {
     const k = Math.floor(x / TILE) + ',' + Math.floor(z / TILE)
-    if (!bTiles.has(k)) bTiles.set(k, buf())
-    return bTiles.get(k)
+    let t = bTiles.get(k)
+    if (!t) bTiles.set(k, (t = { idx: bTiles.size, B: buf(), x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity }))
+    return t
   }
+  const bTile = new Int32Array(data.buildings.length).fill(-1)
   const tanks = []
+  const tankTile = []
   const bH = new Float32Array(data.buildings.length)
   const bA = new Float32Array(data.buildings.length)
   data.buildings.forEach((b, i) => {
@@ -486,7 +515,10 @@ export function buildCity(data) {
     bH[i] = h
     bA[i] = area0
     const tone = hash01(i * 3 + 1) < 0.12 ? PAINTED[Math.floor(hash01(i * 5) * PAINTED.length)] : BUILDING_TONES[Math.floor(hash01(i) * BUILDING_TONES.length)]
-    addBuilding(tileBuf(b.pts[0][0], b.pts[0][1]), b.pts, h, tone)
+    const T = tileOf(b.pts[0][0], b.pts[0][1])
+    bTile[i] = T.idx
+    for (const [x, z] of b.pts) (T.x0 = Math.min(T.x0, x)), (T.x1 = Math.max(T.x1, x)), (T.z0 = Math.min(T.z0, z)), (T.z1 = Math.max(T.z1, z))
+    addBuilding(T.B, b.pts, h, tone)
     const r = cleanRing(b.pts)
     const area = Math.abs(ringArea(r))
     if (area > 45 && hash01(i * 11) < 0.45) {
@@ -496,7 +528,7 @@ export function buildCity(data) {
       for (let k = 0; k < n; k++) {
         const ox = (hash01(i * 19 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
         const oz = (hash01(i * 23 + k) - 0.5) * Math.min(6, Math.sqrt(area) * 0.4)
-        if (pointInRing(c[0] + ox, c[1] + oz, r)) tanks.push(c[0] + ox, h, c[1] + oz)
+        if (pointInRing(c[0] + ox, c[1] + oz, r)) tanks.push(c[0] + ox, h, c[1] + oz), tankTile.push(T.idx)
       }
     }
   })
@@ -517,6 +549,7 @@ export function buildCity(data) {
     ...data.places.filter((p) => p.kind === 'place_of_worship').map((p) => ({ p: p.p, t: Math.max(0, faithOf(p.name || '')) })),
   ].filter((w) => w.t >= 0)
   const worship = []
+  const worshipTile = []
   const taken = []
   for (const w of worshipSrc) {
     const [x, z] = w.p
@@ -528,7 +561,8 @@ export function buildCity(data) {
       const c = r.reduce((a, p) => [a[0] + p[0] / r.length, a[1] + p[1] / r.length], [0, 0])
       const size = Math.min(16, Math.max(4, Math.sqrt(bA[bi]) * 0.6))
       worship.push(c[0], bH[bi], c[1], size, w.t, hash01(bi) * 6.28)
-    } else worship.push(x, 0, z, 6, w.t, hash01(Math.round(x * 7 + z)) * 6.28)
+      worshipTile.push(bTile[bi])
+    } else worship.push(x, 0, z, 6, w.t, hash01(Math.round(x * 7 + z)) * 6.28), worshipTile.push(-1)
   }
 
   // ---------- water, rivers, parks
@@ -570,7 +604,11 @@ export function buildCity(data) {
     markGeo: makeGeo(marks),
     medianGeo: makeGeo(median),
     minorGeo: makeGeo(minor),
-    buildingTiles: [...bTiles.values()].map(makeGeo),
+    buildingTiles: [...bTiles.values()].map((t) => makeGeo(t.B)),
+    // per tile: centre x, centre z, radius
+    tileInfo: new Float32Array([...bTiles.values()].flatMap((t) => [(t.x0 + t.x1) / 2, (t.z0 + t.z1) / 2, Math.hypot(t.x1 - t.x0, t.z1 - t.z0) / 2])),
+    tankTile: new Int32Array(tankTile),
+    worshipTile: new Int32Array(worshipTile),
     waterGeo: makeGeo(water),
     parkGeo: makeGeo(park),
     trees: treeArr,

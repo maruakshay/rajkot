@@ -1,6 +1,6 @@
 import { Suspense, useCallback, useEffect, useState } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { hydrate } from './city/geometry.js'
+import { hydrateBase, hydrateFull } from './city/geometry.js'
 import Scene from './city/Scene.jsx'
 import Overlay from './Overlay.jsx'
 import { useTraffic } from './traffic.js'
@@ -20,13 +20,20 @@ export default function App() {
   const [progress, setProgress] = useState('Building Rajkot…')
   useEffect(() => {
     const worker = new Worker(new URL('./city/worker.js', import.meta.url), { type: 'module' })
+    let base = null
     worker.onmessage = ({ data }) => {
       if (data.progress) setProgress(data.progress)
       else if (data.error) setError(data.error)
       else if (data.city) {
-        if (import.meta.env.DEV) console.info(`City built in ${data.city.buildMs} ms (worker)`)
-        setCity(hydrate(data.city))
-        worker.terminate()
+        if (import.meta.env.DEV) console.info(`City ${data.phase} built in ${data.city.buildMs} ms (worker)`)
+        if (data.phase === 'base') {
+          base = hydrateBase(data.city)
+          setCity(base)
+          setProgress('Loading buildings…')
+        } else {
+          setCity(hydrateFull(data.city, base))
+          worker.terminate()
+        }
       }
     }
     worker.postMessage({ base: new URL(import.meta.env.BASE_URL, location.href).href })
@@ -76,6 +83,7 @@ export default function App() {
       ) : (
         <div className="loading">{error || progress}</div>
       )}
+      {city?.loading && <div className="loading-pill">{progress}</div>}
       <Overlay
         city={city}
         traffic={traffic}

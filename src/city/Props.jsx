@@ -74,18 +74,7 @@ export function Trees({ data }) {
   return <TiledInstances items={data} stride={4} geo={geo} material={material} maxDist={4500} setup={setup} castShadow />
 }
 
-// Black plastic water tanks on terraces, a Rajkot skyline staple
-export function Tanks({ data }) {
-  const geo = useMemo(() => new THREE.CylinderGeometry(0.75, 0.75, 1.4, 7).translate(0, 0.7, 0), [])
-  const material = useMemo(() => new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.6 }), [])
-  const setup = useMemo(
-    () => (i, o) => {
-      o.position.set(data[i * 3], data[i * 3 + 1], data[i * 3 + 2])
-    },
-    [data],
-  )
-  return <TiledInstances items={data} stride={3} geo={geo} material={material} maxDist={1800} setup={setup} />
-}
+const _d = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _s = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0)
 
 // Sun/moon light whose shadow frustum follows the camera target, sized to the view.
 export function SunLight({ dir, intensity, color }) {
@@ -105,8 +94,18 @@ export function SunLight({ dir, intensity, color }) {
       L.shadow.normalBias = half / 1200
       last.current = half
     }
-    L.position.set(t.x + dir[0] * 4000, dir[1] * 4000, t.z + dir[2] * 4000)
-    L.target.position.copy(t)
+    // snap the shadow camera to whole shadow-map texels (in light space) so shadows don't
+    // shimmer while the camera pans
+    const d = _d.set(dir[0], dir[1], dir[2]).normalize()
+    const right = _r.crossVectors(_up, d).normalize()
+    const up = _u.crossVectors(d, right)
+    const texel = (2 * last.current) / L.shadow.mapSize.x
+    const a = Math.round(t.dot(right) / texel) * texel
+    const b = Math.round(t.dot(up) / texel) * texel
+    const c = t.dot(d)
+    _s.copy(right).multiplyScalar(a).addScaledVector(up, b).addScaledVector(d, c)
+    L.target.position.copy(_s)
+    L.position.copy(_s).addScaledVector(d, 4000)
     L.target.updateMatrixWorld()
   })
   return (
@@ -141,6 +140,17 @@ export function CameraRig({ focus }) {
       toPos: new THREE.Vector3(x + 260 * zoom, 230 * zoom, z + 360 * zoom),
     }
   }, [focus, camera, controls])
+  // Depth precision: push the near plane out as the camera rises (nothing can be closer than
+  // the camera's height above the tallest roofs). This stops distant roads, footpaths and
+  // roofs from flickering against each other.
+  useFrame(() => {
+    const dist = controls ? camera.position.distanceTo(controls.target) : 500
+    const near = THREE.MathUtils.clamp(Math.min(dist * 0.02, (camera.position.y - 110) * 0.6), 1, 60)
+    if (Math.abs(near - camera.near) > camera.near * 0.05) {
+      camera.near = near
+      camera.updateProjectionMatrix()
+    }
+  })
   useFrame((_, dt) => {
     const f = fly.current
     if (!f || !controls) return

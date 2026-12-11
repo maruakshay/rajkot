@@ -49,7 +49,7 @@ export default function Pedestrians({ walkways, hour, traffic }) {
   useEffect(() => {
     if (!torso.current || !head.current || !legs.current) return
     const level = crowdLevel(hour) * (0.75 + 0.5 * (traffic?.overall ?? 0.3))
-    const key = Math.round(level * 30)
+    const key = Math.round(level * 30) + ':' + walkways.length // re-spawn when the full city arrives
     if (S.key === key) return
     S.key = key
     const total = Math.round(150 + level * (MAX - 150))

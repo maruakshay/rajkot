@@ -33,7 +33,7 @@ Type to get instant matches from Rajkot's roads, landmarks, sights and about 15,
 
 - Roads, water, parks and named places: `npm run fetch-data` downloads fresh data from the Overpass API into `public/data/rajkot.json`. Map data © OpenStreetMap contributors.
 - Buildings and places: `scripts/fetch_overture.py` reads the Overture Maps release (now 2026-11-18) with DuckDB into `public/data/overture.json`. This gives 115,019 buildings from OSM, Microsoft and Google footprints, and 15,555 places. To update, change `RELEASE` in the script and run it with Python and `duckdb` installed.
-- The city is built in a Web Worker (`src/city/worker.js`), so the page stays responsive while it loads.
+- The city is built in a Web Worker (`src/city/worker.js`), so the page stays responsive while it loads. It loads lazily: roads appear first from the small OSM file, then buildings rise nearest-first in 600 m tiles once they come within range. Temples and roof tanks appear when their building has finished rising.
 
 ## Best of Rajkot
 
