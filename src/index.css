@@ -139,3 +139,5 @@ html, body, #root { height: 100dvh; }
   .attrib[hidden] { display: none; }
   .loading-pill { top: auto; bottom: calc(110px + env(safe-area-inset-bottom)); }
 }
+.lost { position: fixed; inset: 0; z-index: 200; display: grid; place-content: center; gap: 12px; text-align: center; background: rgba(20, 24, 32, 0.85); color: #fff; font-size: 15px; padding: 24px; }
+.lost button { border: 0; border-radius: 10px; padding: 12px 18px; background: #ff8a3d; color: #fff; font: inherit; font-weight: 700; }

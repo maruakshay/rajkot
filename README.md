@@ -48,7 +48,7 @@ Type to get instant matches from Rajkot's roads, landmarks, sights and about 15,
 
 ## Phones
 
-On phones and tablets (`src/quality.js`) the city renders at lower resolution with a smaller shadow map, no ambient occlusion, fewer cars and people and a smaller satellite texture, so it fits in mobile GPU memory. The panels stack at the bottom above the search box, the credits fold into an "i" button, and the layout keeps clear of the notch and home bar.
+Vertex data is stored compactly (26 bytes a vertex: float32 position, int8 normal, uint8 colour, float16 facade data) and building arrays are freed from JavaScript once they are on the GPU. On phones and tablets (`src/quality.js`) the worker builds a lighter city: buildings within 4.5 km of the centre only, no inner parapet faces, stair cabins or lane dashes. Phones also render without shadows or post effects, at a lower resolution, with fewer cars and people, and with satellite imagery off until turned on. If the browser killed the previous load (out of memory), the next load uses an even lighter city (2.5 km). The panels stack at the bottom above the search box and the credits fold into an "i" button.
 
 ## Sharing and search
 

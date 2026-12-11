@@ -5,7 +5,7 @@ import Scene from './city/Scene.jsx'
 import Overlay from './Overlay.jsx'
 import { useTraffic } from './traffic.js'
 import { SIGHTS, sightPos } from './sights.js'
-import { Q } from './quality.js'
+import { Q, markStable } from './quality.js'
 
 export default function App() {
   const [error, setError] = useState(null)
@@ -13,7 +13,7 @@ export default function App() {
   const [timeMode, setTimeMode] = useState('now')
   const [showTraffic, setShowTraffic] = useState(true)
   const [showTransit, setShowTransit] = useState(true)
-  const [showSatellite, setShowSatellite] = useState(true)
+  const [showSatellite, setShowSatellite] = useState(!Q.lite) // phones: off until turned on
   const [hover, setHover] = useState(null)
   const [activeSight, setActiveSight] = useState(null)
   const [focus, setFocus] = useState(null)
@@ -39,8 +39,25 @@ export default function App() {
         }
       }
     }
-    worker.postMessage({ base: new URL(import.meta.env.BASE_URL, location.href).href })
+    worker.postMessage({ base: new URL(import.meta.env.BASE_URL, location.href).href, lite: Q.lite, radius: Q.radius })
     return () => worker.terminate()
+  }, [])
+
+  // the full city has run for 15 s without the browser killing the page: clear the crash flag
+  const full = city && !city.loading
+  useEffect(() => {
+    if (!full) return
+    const id = setTimeout(markStable, 15000)
+    return () => clearTimeout(id)
+  }, [full])
+
+  // The GPU dropped the page (out of graphics memory): say so instead of a blank screen
+  const [lost, setLost] = useState(false)
+  const onCreated = useCallback(({ gl }) => {
+    gl.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault()
+      setLost(true)
+    })
   }, [])
 
   const traffic = useTraffic(city, override)
@@ -64,10 +81,11 @@ export default function App() {
     <>
       {city ? (
         <Canvas
-          shadows
+          shadows={Q.shadows}
           gl={{ antialias: false, powerPreference: 'high-performance', stencil: false }}
           camera={{ position: [520, 430, 820], fov: 42, near: 3, far: 16000 }}
           dpr={Q.dpr}
+          onCreated={onCreated}
         >
           <Suspense fallback={null}>
             <Scene
@@ -89,6 +107,23 @@ export default function App() {
         <div className="loading">{error || progress}</div>
       )}
       {city?.loading && <div className="loading-pill">{progress}</div>}
+      {lost && (
+        <div className="lost">
+          <p>Your device ran out of graphics memory.</p>
+          <button
+            onClick={() => {
+              try {
+                sessionStorage.setItem('rk-safe', '1') // reload in the lightest mode
+              } catch {
+                /* ignore */
+              }
+              location.reload()
+            }}
+          >
+            Reload a lighter city
+          </button>
+        </div>
+      )}
       <Overlay
         city={city}
         traffic={traffic}

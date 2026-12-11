@@ -165,6 +165,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
 
       <MapControls makeDefault maxPolarAngle={Math.PI / 2.15} minDistance={25} maxDistance={9000} screenSpacePanning={false} enableDamping dampingFactor={0.08} />
 
+      {Q.post && (
       <EffectComposer multisampling={0} enableNormalPass={false}>
         {Q.ao && <N8AO halfRes aoRadius={10} distanceFalloff={0.6} intensity={2.2} quality="medium" />}
         <Bloom luminanceThreshold={0.95} luminanceSmoothing={0.2} intensity={0.25 + sun.night * 1.1} mipmapBlur />
@@ -172,6 +173,7 @@ export default function Scene({ city, traffic, onHover, activeSight, onSelectSig
         <SMAA />
         <Vignette offset={0.3} darkness={0.45} />
       </EffectComposer>
+      )}
     </>
   )
 }

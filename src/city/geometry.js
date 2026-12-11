@@ -38,22 +38,27 @@ function rng(seed) {
 }
 
 // Emits a triangle with winding chosen so its face normal matches `want`.
-// Growable typed-array buffers (100k+ buildings would blow up plain JS arrays)
+// Growable typed-array buffers (100k+ buildings would blow up plain JS arrays). Compact
+// vertex format, 26 bytes a vertex instead of 52, so the city fits in a phone's memory:
+// position float32, normal int8 (normalized), colour uint8 (normalized), facade data float16.
+const TYPES = { pos: Float32Array, nrm: Int8Array, col: Uint8Array }
+const half = THREE.DataUtils.toHalfFloat
 class Buf {
-  constructor(cap = 1 << 15) {
+  constructor(cap = 1 << 13) {
     this.pos = new Float32Array(cap)
-    this.nrm = new Float32Array(cap)
-    this.col = new Float32Array(cap)
-    this.ext = null // optional 4 floats per vertex (building facade data)
+    this.nrm = new Int8Array(cap)
+    this.col = new Uint8Array(cap)
+    this.ext = null // optional 4 half floats per vertex (building facade data)
     this.n = 0
     this.hasCol = false
   }
   grow(k) {
     if (this.n + k <= this.pos.length) return
-    let cap = this.pos.length * 2
-    while (cap < this.n + k) cap *= 2
+    let cap = Math.ceil(this.pos.length * 1.5)
+    while (cap < this.n + k) cap = Math.ceil(cap * 1.5)
+    cap += 9 - (cap % 9) // whole triangles
     for (const key of ['pos', 'nrm', 'col']) {
-      const a = new Float32Array(cap)
+      const a = new TYPES[key](cap)
       a.set(this[key])
       this[key] = a
     }
@@ -62,15 +67,19 @@ class Buf {
   extLast(f) {
     const need = ((this.pos.length / 3) | 0) * 4
     if (!this.ext || this.ext.length < need) {
-      const a = new Float32Array(need)
+      const a = new Uint16Array(need)
       if (this.ext) a.set(this.ext)
       this.ext = a
     }
-    for (let v = this.n / 3 - 3; v < this.n / 3; v++) this.ext.set(f(this.pos[v * 3], this.pos[v * 3 + 2]), v * 4)
+    for (let v = this.n / 3 - 3; v < this.n / 3; v++) {
+      const e = f(this.pos[v * 3], this.pos[v * 3 + 2])
+      for (let j = 0; j < 4; j++) this.ext[v * 4 + j] = half(e[j])
+    }
   }
 }
 const buf = () => new Buf()
 
+const u8 = (v) => Math.round(Math.min(1, Math.max(0, v)) * 255)
 function tri(B, a, b, c, want, color) {
   const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2]
   const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]
@@ -82,8 +91,8 @@ function tri(B, a, b, c, want, color) {
   P[o + 3] = b[0]; P[o + 4] = b[1]; P[o + 5] = b[2]
   P[o + 6] = c[0]; P[o + 7] = c[1]; P[o + 8] = c[2]
   for (let i = 0; i < 9; i += 3) {
-    N[o + i] = want[0]; N[o + i + 1] = want[1]; N[o + i + 2] = want[2]
-    if (color) (C[o + i] = color.r), (C[o + i + 1] = color.g), (C[o + i + 2] = color.b)
+    N[o + i] = Math.round(want[0] * 127); N[o + i + 1] = Math.round(want[1] * 127); N[o + i + 2] = Math.round(want[2] * 127)
+    if (color) (C[o + i] = u8(color.r)), (C[o + i + 1] = u8(color.g)), (C[o + i + 2] = u8(color.b))
   }
   if (color) B.hasCol = true
   B.n += 9
@@ -95,10 +104,25 @@ function makeGeo(B) {
 export function toGeometry(o) {
   const g = new THREE.BufferGeometry()
   g.setAttribute('position', new THREE.BufferAttribute(o.pos, 3))
-  g.setAttribute('normal', new THREE.BufferAttribute(o.nrm, 3))
-  if (o.col) g.setAttribute('color', new THREE.BufferAttribute(o.col, 3))
-  if (o.ext) g.setAttribute('aB', new THREE.BufferAttribute(o.ext, 4))
+  g.setAttribute('normal', new THREE.BufferAttribute(o.nrm, 3, true))
+  if (o.col) g.setAttribute('color', new THREE.BufferAttribute(o.col, 3, true))
+  if (o.ext) {
+    const a = new THREE.Float16BufferAttribute(new Uint16Array(0), 4) // no copy: reuse the array
+    a.array = o.ext
+    a.count = o.ext.length / 4
+    g.setAttribute('aB', a)
+  }
   g.computeBoundingSphere()
+  return g
+}
+// Building tiles: once on the GPU, the JS copy is not needed. Colours stay (satellite roofs
+// repaint them). Road meshes keep theirs for hover picking.
+function toBuildingGeometry(o) {
+  const g = toGeometry(o)
+  for (const k of ['position', 'normal', 'aB'])
+    g.getAttribute(k)?.onUpload(function () {
+      this.array = new this.array.constructor(0)
+    })
   return g
 }
 const GEO_KEYS = ['majorGeo', 'overlayGeo', 'footGeo', 'markGeo', 'medianGeo', 'deckGeo', 'transitGeo', 'minorGeo', 'waterGeo', 'parkGeo']
@@ -134,7 +158,7 @@ export function hydrateFull(city, base) {
     city.majorRoads = base.majorRoads
     city.triToRoad = base.triToRoad
   }
-  city.buildingTiles = city.buildingTiles.map(toGeometry)
+  city.buildingTiles = city.buildingTiles.map((t) => toBuildingGeometry(t))
   city.loading = false
   return city
 }
@@ -209,6 +233,7 @@ function addCurb(B, pts, w, y0, h, color) {
 
 // Dashed line at lateral offset
 function addDashes(B, pts, cum, off, dash, gap, width, y, color) {
+  if (LITE) return // phones: no lane dashes (16 MB of tiny triangles)
   const total = cum[cum.length - 1]
   const N = normals(pts)
   let seg = 0
@@ -282,6 +307,7 @@ function addBuilding(B, ring, h, color, style, seed) {
     B.extLast(ext)
     tri(B, [a[0], 0, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], out, color)
     B.extLast(ext)
+    if (LITE) continue // phones: no inner parapet faces
     tri(B, [a[0], hr, a[1]], [b[0], hr, b[1]], [b[0], h, b[1]], inn, color)
     B.extLast(ext)
     tri(B, [a[0], hr, a[1]], [b[0], h, b[1]], [a[0], h, a[1]], inn, color)
@@ -299,7 +325,7 @@ function addBuilding(B, ring, h, color, style, seed) {
 
   // stair cabin over the staircase on terraces of 2+ storey buildings
   const area = Math.abs(ringArea(r))
-  if (area > 70 && h > 7 && seed < 0.6) {
+  if (!LITE && area > 70 && h > 7 && seed < 0.6) {
     const cx = r.reduce((s, p) => s + p[0], 0) / r.length, cz = r.reduce((s, p) => s + p[1], 0) / r.length
     const [ux, uz] = ldir, vx = -uz, vz = ux
     const hw = 1.4, hd = 1.7, ch = 2.6
@@ -777,7 +803,12 @@ function makeBlocker(buildings, cell = 40) {
   return blocked
 }
 
+// Phone build: lighter buildings, buildings only within LITE_RADIUS of the centre, fewer
+// trees and no lane dashes. Set per build from data.lite.
+let LITE = false
+const LITE_RADIUS = 4500
 export function buildCity(data) {
+  LITE = !!data.lite
   const rand = rng(1234)
   const asphalt = new THREE.Color('#45474c')
 

@@ -5,7 +5,7 @@
 import { buildCity, transferList } from './geometry.js'
 import { BRTS } from '../transitConfig.js'
 
-self.onmessage = async ({ data: { base } }) => {
+self.onmessage = async ({ data: { base, lite, radius } }) => {
   try {
     const say = (msg) => self.postMessage({ progress: msg })
     say('Downloading Rajkot map…')
@@ -14,6 +14,7 @@ self.onmessage = async ({ data: { base } }) => {
 
     const osm = await osmP
     osm.brts = BRTS
+    osm.lite = !!lite
     let t0 = performance.now()
     const roads = buildCity({ ...osm, buildings: [], businesses: [] })
     roads.buildMs = Math.round(performance.now() - t0)
@@ -21,7 +22,11 @@ self.onmessage = async ({ data: { base } }) => {
 
     const ov = await ovP
     if (ov) {
-      osm.buildings = ov.buildings.map((a) => {
+      // phones: only buildings near the centre (the rest is beyond the fog), dropped before
+      // they are unpacked so the worker never holds the whole city
+      const near = radius ? ov.buildings.filter((a) => Math.hypot(a[2], a[3]) < radius) : ov.buildings
+      ov.buildings = null
+      osm.buildings = near.map((a) => {
         const pts = []
         for (let i = 2; i < a.length; i += 2) pts.push([a[i], a[i + 1]])
         return { h: a[0], kind: a[1], pts }
