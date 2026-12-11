@@ -136,7 +136,8 @@ export function buildingMaterial() {
         vec3 shopIn = pow(vec3(0.22, 0.18, 0.14), vec3(2.2));
         base = mix(base, mix(shutterC, shopIn, open), shutterA * fade);
         float sign = shopBay * step(2.6, y) * step(y, 3.1);
-        vec3 signC = pow(0.5 + 0.5 * cos(6.2831 * (colR + vec3(0.0, 0.33, 0.67))), vec3(2.2));
+        // clamp: rounding can push the base just below 0, and pow() of a negative is NaN
+        vec3 signC = pow(clamp(0.5 + 0.5 * cos(6.2831 * (colR + vec3(0.0, 0.33, 0.67))), 0.0, 1.0), vec3(2.2));
         base = mix(base, signC, sign * fade);
         float hdoor = ground * (1.0 - shopBldg) * step(bi, 0.5) * step(0.35, fx) * step(fx, 0.65) * step(y, 2.2);
         base = mix(base, pow(vec3(0.3, 0.2, 0.12), vec3(2.2)), hdoor * fade);
