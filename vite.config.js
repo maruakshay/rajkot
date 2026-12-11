@@ -24,7 +24,30 @@ const shotSaver = {
   },
 }
 
+// SEO: the site's absolute address for share images and canonical links (social sites need
+// full URLs). SITE_URL wins; on Vercel the production domain is used automatically.
+const siteUrl = (
+  process.env.SITE_URL ||
+  (process.env.VERCEL_PROJECT_PRODUCTION_URL && 'https://' + process.env.VERCEL_PROJECT_PRODUCTION_URL) ||
+  (process.env.VERCEL_URL && 'https://' + process.env.VERCEL_URL) ||
+  ''
+).replace(/\/$/, '')
+const seo = {
+  name: 'seo',
+  transformIndexHtml: (html) => html.replaceAll('%SITE_URL%', siteUrl),
+  generateBundle() {
+    const robots = 'User-agent: *\nAllow: /\n' + (siteUrl ? `Sitemap: ${siteUrl}/sitemap.xml\n` : '')
+    this.emitFile({ type: 'asset', fileName: 'robots.txt', source: robots })
+    if (siteUrl)
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sitemap.xml',
+        source: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n  <url><loc>${siteUrl}/</loc><lastmod>${new Date().toISOString().slice(0, 10)}</lastmod><changefreq>weekly</changefreq></url>\n</urlset>\n`,
+      })
+  },
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), shotSaver],
+  plugins: [react(), shotSaver, seo],
 })

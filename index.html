@@ -1,13 +1,73 @@
 <!doctype html>
-<html lang="en">
+<html lang="en-IN">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Rajkot 3D · Live</title>
+    <title>Rajkot 3D · Live – explore Rajkot city in 3D with live traffic</title>
+    <meta name="description" content="Explore Rajkot, Gujarat in 3D: 1,15,019 buildings, live traffic, BRTS buses, temples, flyovers and the best places to see. Search any shop, society or address. Built from open map data by Akshay Maru." />
+    <meta name="keywords" content="Rajkot, Rajkot 3D map, Rajkot traffic, Rajkot live traffic, Rajkot BRTS, Rajkot temples, Rajkot places to visit, Gujarat, 3D city map" />
+    <meta name="author" content="Akshay Maru" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#d9480f" />
+    <meta name="geo.region" content="IN-GJ" />
+    <meta name="geo.placename" content="Rajkot" />
+    <meta name="geo.position" content="22.2984;70.7964" />
+    <meta name="ICBM" content="22.2984, 70.7964" />
+    <link rel="canonical" href="%SITE_URL%/" />
+
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
+
+    <!-- Open Graph: WhatsApp, Facebook, LinkedIn, Slack, Discord -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Rajkot 3D · Live" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="%SITE_URL%/" />
+    <meta property="og:title" content="Rajkot in 3D, live" />
+    <meta property="og:description" content="1,15,019 buildings, live traffic, BRTS buses, temples, flyovers and the best places to see in Rajkot, in your browser." />
+    <meta property="og:image" content="%SITE_URL%/og-image.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="3D view of Rajkot at sunset with buildings, roads, traffic and a temple" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Rajkot in 3D, live" />
+    <meta name="twitter:description" content="1,15,019 buildings, live traffic, BRTS buses, temples, flyovers and the best places to see in Rajkot." />
+    <meta name="twitter:image" content="%SITE_URL%/og-image.jpg" />
+    <meta name="twitter:image:alt" content="3D view of Rajkot at sunset with buildings, roads, traffic and a temple" />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Rajkot 3D · Live",
+        "url": "%SITE_URL%/",
+        "image": "%SITE_URL%/og-image.jpg",
+        "description": "Interactive 3D map of Rajkot, Gujarat with live traffic, BRTS buses, temples, flyovers, address search and the best places to see.",
+        "applicationCategory": "TravelApplication",
+        "operatingSystem": "Any (web browser with WebGL)",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "INR" },
+        "author": { "@type": "Person", "name": "Akshay Maru", "url": "https://akshaymaru.xyz" },
+        "about": { "@type": "City", "name": "Rajkot", "geo": { "@type": "GeoCoordinates", "latitude": 22.2984, "longitude": 70.7964 } }
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- shown to search engines and before the app starts; React replaces it -->
+      <main style="font-family: system-ui, sans-serif; max-width: 640px; margin: 15vh auto; padding: 0 24px; color: #333">
+        <h1>Rajkot 3D · Live</h1>
+        <p>An interactive 3D map of Rajkot, Gujarat: 1,15,019 buildings with satellite-estimated heights, live traffic on every major road, BRTS buses on 150 Feet Ring Road, flyovers, temples, mosques and churches, and the best places to see, from Watson Museum and Race Course to Atal Sarovar and Aji Dam.</p>
+        <p>Search any shop, society or house address. Built from OpenStreetMap, Overture Maps and 3D-GloBFP data by <a href="https://akshaymaru.xyz">Akshay Maru</a>.</p>
+        <noscript><p>Turn on JavaScript to explore the 3D city.</p></noscript>
+      </main>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>
