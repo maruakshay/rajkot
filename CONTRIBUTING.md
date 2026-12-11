@@ -44,6 +44,7 @@ scripts/
   fetch-osm.mjs         npm run fetch-data: downloads OSM data via Overpass
   fetch_overture.py     downloads Overture buildings/places with DuckDB
   fetch_heights.py      adds 3D-GloBFP building heights to overture.json
+  align_buildings.py    lines building footprints up with the OSM roads
 src/
   App.jsx               Loads the city in a Web Worker, holds app state
   Overlay.jsx           Panels: mood, controls, search, sights, legend
@@ -98,7 +99,7 @@ The app picks the model from the name and category, using the `FAITH` list in `s
 
 - OSM: `npm run fetch-data` writes `public/data/rajkot.json`.
 - Overture: install Python 3 and `pip install duckdb`, set `RELEASE` in `scripts/fetch_overture.py` to the newest release from https://docs.overturemaps.org/release/latest/, then run `python3 scripts/fetch_overture.py`.
-- Heights: after the Overture step, run `python3 -m venv .venv && .venv/bin/pip install pyshp numpy && .venv/bin/python scripts/fetch_heights.py`.
+- Heights: after the Overture step, run `python3 -m venv .venv && .venv/bin/pip install pyshp numpy && .venv/bin/python scripts/fetch_heights.py`, then `.venv/bin/pip install pillow && .venv/bin/python scripts/align_buildings.py`.
 
 Data refreshes make large diffs. Send them in their own pull request, separate from code changes.
 
